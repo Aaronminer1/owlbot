@@ -38,7 +38,7 @@ function ownerBareStop(text){
   return /^stop(?: now)?[.!]*$/i.test(t);
 }
 function ownerBodyMotionActive(){
-  return Boolean((typeof S!=='undefined'&&S.running)||(typeof NW!=='undefined'&&NW.running)||(typeof WALK_STREAM!=='undefined'&&WALK_STREAM.session?.active)||
+  return Boolean((typeof MIND!=='undefined'&&MIND.activeLocomotion)||(typeof S!=='undefined'&&S.running)||(typeof NW!=='undefined'&&NW.running)||(typeof WALK_STREAM!=='undefined'&&WALK_STREAM.session?.active)||
     (typeof DRIVE_ROBOT!=='undefined'&&DRIVE_ROBOT.busy)||(typeof CHANNEL_SETUP!=='undefined'&&(CHANNEL_SETUP.busy||CHANNEL_SETUP.live)));
 }
 function bareStopBelongsToMedia(text){
