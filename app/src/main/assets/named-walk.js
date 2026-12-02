@@ -287,7 +287,7 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
   if(fastNavigation&&!['openai-chatgpt','openai-api'].includes($('#mProvider').value))throw walkNavigationError('vision_unavailable','Fast navigation needs the selected OpenAI connection. Choose another walking vision route for Ollama.');
   // Queue before taking the image. Waiting for a provider budget must never
   // make an unexamined old frame appear current at dispatch.
-  const rateReservation=fastNavigation?await reserveModelRateSlot('navigation',signal):null;
+  const rateReservation=!useLocal?await reserveModelRateSlot(fastNavigation?'navigation':'user',signal):null;
   guard();
   const capturedAt=walkVisionClock();
   let img;
@@ -342,6 +342,7 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
   if(headGeneration!==null&&HEAD.generation!==headGeneration)throw Error('The head moved or stopped during the path check; a new aligned view is required.');
   await readWalkingHeadView(facing,headView);guard();
   NW.visionTelemetry={route:fastNavigation?'fast-openai-terra':useLocal?'phone-local':'configured-provider',latencyMs:Math.round(walkVisionClock()-capturedAt),whileMoving:movingCompact,at:Date.now(),finishReason,responseExcerpt:String(report).slice(0,240)};
+  if(typeof flightRecord==='function')flightRecord('vision',{route:NW.visionTelemetry.route,latencyMs:NW.visionTelemetry.latencyMs,moving:movingCompact});
   if(finishReason==='length')throw Error('Path response was truncated by the vision provider; walking stopped. This is not an obstacle or wiring diagnosis.');
   if(compactNavigation){try{report=OwlNavigation.expand(report);}catch(e){throw walkNavigationError('vision_format',e.message);}}
   if(options.detour)return {...parseWalkDetour(report),capturedAt,headGeneration,headView,cameraFacing:facing};
@@ -385,20 +386,21 @@ function nextWalkPreviewBoundary(state,runId,cycles,continuous){
   return boundary;
 }
 function createWalkPreviewWorker({check,grant,guard,halt,onSteering,onRefresh,maxAgeMs=2500,refreshMs=750,clock=walkVisionClock}){
-  let pending=null,closed=false,failure=null,approved=-1,lastGrant=-Infinity,refreshes=0;
+  let pending=null,closed=false,failure=null,approved=-1,lastGrant=-Infinity,refreshes=0,refreshDelay=refreshMs;
   const freshRetry=reason=>{
     // No stale decision is sent again. The Pico consumes only already-granted
     // cycles, then waits feet-down while this same session obtains a new image.
     approved=-1;lastGrant=-Infinity;refreshes++;
+    if(typeof flightRecord==='function')flightRecord('preview',{ok:false,count:refreshes,reason:'stale_cycle_preview'});
     if(onRefresh)onRefresh({reason,attempt:refreshes});
     if(refreshes>2)throw walkNavigationError('vision_slow','Camera freshness repeatedly failed; walking stopped for reassessment.');
   };
   return {
     request(boundary,force=false){
-      // Refresh cadence starts when approval reaches the controller, not when
-      // inference began. Otherwise a 1.8s inference immediately starts another
-      // image for the same boundary, which can age out before the NEXT cycle.
-      if(closed||failure||pending||(!force&&boundary===approved&&clock()-lastGrant<refreshMs))return;
+      // A slow inference leaves less useful preview lifetime. Start its next
+      // check earlier, while preserving the normal refresh ceiling for fast
+      // models. Never extend frame validity or overlap two inferences.
+      if(closed||failure||pending||(!force&&boundary===approved&&clock()-lastGrant<refreshDelay))return;
       pending=(async()=>{
         const view=await check();
         if(closed)return;
@@ -412,6 +414,9 @@ function createWalkPreviewWorker({check,grant,guard,halt,onSteering,onRefresh,ma
         guard();
         if(result?.refreshRequired){freshRetry(result.reason||'controller requested a fresh preview');return;}
         refreshes=0;approved=result?.approvedBoundary??boundary;lastGrant=clock();
+        const age=Math.max(0,lastGrant-view.capturedAt);
+        refreshDelay=Math.min(refreshMs,Math.max(0,maxAgeMs-2*age-125));
+        if(typeof flightRecord==='function')flightRecord('preview',{cycle:approved,ageMs:age,remainingMs:Math.max(0,maxAgeMs-age),refreshDelayMs:refreshDelay,ok:true});
       })().catch(async e=>{
         if(closed)return;
         failure=e;

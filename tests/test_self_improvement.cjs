@@ -13,7 +13,7 @@ const box={localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
  mindFetch:()=>{fetches++;return new Promise(resolve=>providerResponse=resolve);},humanConversationOwnsResources:()=>false,
  queueMicrotask,pumpUserMindQueue:()=>pumps++};
 controls.mBase={value:'https://provider.invalid'};controls.mModel={value:'test'};
-vm.createContext(box);vm.runInContext(source,box);
+require('./helpers/intentions.cjs')(box);vm.createContext(box);vm.runInContext(source,box);
 const reflectSource=html.slice(html.indexOf('async function reflect('),html.indexOf('setInterval(reflect,'));vm.runInContext(reflectSource,box);
 (async()=>{
  assert.equal(box.selfImprovementEnabled(),false);await box.reflect(true);assert.equal(fetches,0,'even forced reflection must honor Off');

@@ -9,6 +9,7 @@
  * This file does not write servo calibration or generate joint trajectories.
  * See docs/REVIEW-GUIDE.md for phases, limits and tests. */
 const WALK_STREAM={session:null,sequence:0};
+function recordWalkingPhase(s){if(typeof flightRecord==='function')flightRecord('phase',{phase:s.phase,run:s.id,cycle:s.completedCycles,recovery:s.connectionRecoveries||0,direction:s.direction,fraction:s.correctionFraction||0});}
 function walkingConnectionFailure(error){
   return error?.walkingConnection===true||/ack timeout|socket|connection|transport|offline|not responding|Walk state changed/i.test(String(error?.message||error||''));
 }
@@ -92,7 +93,8 @@ function startWalkingStream(args={}){
   const expectedChannels=typeof CHANNEL_SETUP!=='undefined'&&CHANNEL_SETUP.saved?.length?walkingChannelContract(CHANNEL_SETUP.saved):null;
   let controllerContract=null;
   const s={id:++WALK_STREAM.sequence,active:true,target,direction,corridor,startedAt:Date.now(),completedCycles:0,corrections:0,phase:'starting',recoveryAttempts:0};
-  WALK_STREAM.session=s;
+  WALK_STREAM.session=s;recordWalkingPhase(s);
+  const eventGeneration=typeof INTENTIONS!=='undefined'?INTENTIONS.generation():null;
   const ownerGuard=(waiting=false)=>{
     if(!s.active||WALK_STREAM.session!==s)throw Error(s.stopReason||'Walking request cancelled.');
     if(APP.resting||APP.settings||(typeof S!=='undefined'&&S.manualDisconnect)||(typeof ownerBodyMotionProblem==='function'&&ownerBodyMotionProblem())||(typeof motorControlAvailable==='function'&&!motorControlAvailable()))throw Error('Walking interrupted by owner pause, rest or motor authority.');
@@ -108,7 +110,7 @@ function startWalkingStream(args={}){
     controllerContract=contract;
   };
   const recoverConnection=async()=>{
-    const waitingAt=Date.now();s.phase='waiting_for_connection';s.failureKind='connection';
+    const waitingAt=Date.now();s.phase='waiting_for_connection';recordWalkingPhase(s);s.failureKind='connection';
     s.outcome='Keeping destination; reconnecting to the Pico before a fresh path check.';
     s.recoveryAbort=new AbortController();
     try{
@@ -126,7 +128,7 @@ function startWalkingStream(args={}){
             validateController(info);
             if(!info.named_walk?.running&&!info.named_turn?.running&&info.channel_state?.active==null&&!info.channel_state?.queued){
               generation=typeof CHANNEL_SETUP!=='undefined'?CHANNEL_SETUP.generation:null;
-              s.failureKind=null;s.phase='rechecking';s.connectionRecoveries=(s.connectionRecoveries||0)+1;
+              s.failureKind=null;s.phase='rechecking';s.connectionRecoveries=(s.connectionRecoveries||0)+1;recordWalkingPhase(s);
               return;
             }
           }
@@ -141,7 +143,7 @@ function startWalkingStream(args={}){
     const notified=new Set();
     while(s.active){
       try{
-      guard();s.phase='walking';
+      guard();s.phase='walking';recordWalkingPhase(s);
       try{
         s.outcome=await runNamedForwardWalk({continuous:!detourStep,...(detourStep?{cycles:1}:{}),direction,pace:args.pace,target,corridor,courseCorrection:courseCorrection&&!detourStep,
           sessionGuard:guard,onController:validateController,onProgress:state=>{s.completedCycles=completed+(state.completed_cycles||0);if(state.completed_cycles>0){s.failureKind=null;recoveryStreak=0;visionFailures=0;}s.outcome='walking';}});
@@ -154,7 +156,7 @@ function startWalkingStream(args={}){
           completed=Math.max(completed,s.completedCycles);
           if(completed>lastRecoveryProgress){recoveryStreak=0;detourTurns=0;lastRecoveryProgress=completed;}
           recoveryStreak++;s.recoveryAttempts++;s.failureKind=failure.kind;s.outcome=failure.reason;
-          s.phase=failure.kind==='blocked'?'waiting_for_path':'waiting_for_vision';
+          s.phase=failure.kind==='blocked'?'waiting_for_path':'waiting_for_vision';recordWalkingPhase(s);
           if(!notified.has(failure.kind)&&typeof args.onRecovery==='function'){
             notified.add(failure.kind);try{args.onRecovery(walkingStreamStatus(s));}catch(e){}
           }
@@ -167,13 +169,13 @@ function startWalkingStream(args={}){
           if(failure.kind!=='blocked'||recoveryStreak>1)await walkRecoveryPause(Math.min(15000,1000*Math.pow(2,Math.min(4,recoveryStreak-1))),guard,s.recoveryAbort.signal);
           guard();
           if(failure.kind==='blocked'&&direction==='forward'&&detourTurns<2&&args.allow_detour!==false){
-            s.phase='looking_for_route';
+            s.phase='looking_for_route';recordWalkingPhase(s);
             try{
               const view=await checkNamedWalkPath(direction,guard,s.recoveryAbort.signal,{detour:true,target,corridor});guard();
               if(['left','right'].includes(view.direction)){
                 const fresh=()=>{guard();if(!Number.isFinite(view.capturedAt)||walkVisionClock()-view.capturedAt>=2500||walkVisionClock()<view.capturedAt||
                   (view.headGeneration!=null&&HEAD.generation!==view.headGeneration))throw Object.assign(Error('Detour view expired before the turn.'),{navigationKind:'vision_slow'});};
-                fresh();s.phase='correcting';s.correctionFraction=.08;
+                fresh();s.phase='correcting';s.correctionFraction=.08;recordWalkingPhase(s);
                 try{await runDriveTurn(view.direction,{fraction:.08,sessionGuard:guard,beforeStart:fresh});}
                 catch(e){try{await channelCommand('turn_halt');}catch(haltError){e.stopUnconfirmed=true;}throw e;}
                 guard();detourTurns++;s.corrections++;detourStep=true;
@@ -189,7 +191,7 @@ function startWalkingStream(args={}){
         const advanced=error.completedCycles||0;completed+=advanced;s.completedCycles=completed;
         correctionsWithoutAdvance=advanced?0:correctionsWithoutAdvance+1;
         if(correctionsWithoutAdvance>3)throw Error('Repeated steering without forward progress; destination retained for route reassessment.');
-        s.phase='rechecking';s.correctionAbort=new AbortController();
+        s.phase='rechecking';recordWalkingPhase(s);s.correctionAbort=new AbortController();
         // This view belongs to this stopped run. Reuse only while both its
         // heading and floor are fresh; never reuse it after the turn.
         const reusable=view=>typeof OwlNavigation!=='undefined'&&OwlNavigation.reusable(view,{now:walkVisionClock(),facing:S.cameraFacing,generation:typeof HEAD==='undefined'?null:HEAD.generation,direction:error.courseCorrection});
@@ -207,7 +209,7 @@ function startWalkingStream(args={}){
         sameHeadingCorrections=lastCorrection===view.steering&&advanced<3?sameHeadingCorrections+1:0;
         const fraction=[.08,.12,.16][Math.min(2,sameHeadingCorrections)];
         s.correctionFraction=fraction;lastCorrection=view.steering;
-        s.phase='correcting';s.outcome='small '+view.steering+' correction';
+        s.phase='correcting';recordWalkingPhase(s);s.outcome='small '+view.steering+' correction';
         try{await runDriveTurn(view.steering,{fraction,sessionGuard:guard,beforeStart:fresh});}
         catch(e){try{await channelCommand('turn_halt');}catch(haltError){}if(e.navigationKind==='vision_slow')continue;throw e;}
         guard();s.corrections++;
@@ -225,7 +227,7 @@ function startWalkingStream(args={}){
     }
   })().catch(error=>{s.outcome=s.stopReason||String(error.message||error);if(!walkNavigationFailure(error))s.failureKind=null;})
     .finally(()=>{
-      s.active=false;s.phase='stopped';s.endedAt=Date.now();
+      s.active=false;s.phase='stopped';recordWalkingPhase(s);s.endedAt=Date.now();
       const outcome=walkingStreamStatus(s);
       let ownerNotified=false;
       if(typeof args.onOutcome==='function'){
@@ -233,9 +235,9 @@ function startWalkingStream(args={}){
         catch(error){if(typeof mindLog==='function')mindLog('Walking outcome notification failed','e');}
       }
       if(!APP.resting&&!APP.settings&&MIND.on){
-        MIND.pendingAgentEvent='WALKING OUTCOME: '+JSON.stringify(outcome)+
+        queueAgentEvent('WALKING OUTCOME: '+JSON.stringify(outcome)+
           (ownerNotified?' The owner already received the short spoken outcome; do not repeat it.':'')+
-          '. Arrival is unverified. A nearby target requires a fresh stationary check. A blocked direction invites another inspected route. A person\'s Stop, lost supervision, or expired reassessment interval does not authorize an automatic restart.';
+          '. Arrival is unverified. A nearby target requires a fresh stationary check. A blocked direction invites another inspected route. A person\'s Stop, lost supervision, or expired reassessment interval does not authorize an automatic restart.',{origin:'system',kind:'walking_outcome',expectedGeneration:eventGeneration});
         queueMicrotask(mindTick);
       }
     });

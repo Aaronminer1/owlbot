@@ -47,7 +47,7 @@ async function check({active=true,limited=false,headChanged=false,headFailure=fa
     assert(result.wait<=10000,'clearance cannot wait for its own turn to finish');
   }
   const limited=await check({limited:true});
-  assert.equal(limited.requests,0);assert.match(limited.error,/provider cooldown/);
+  assert.equal(limited.requests,0);assert.match(limited.error,/cooling down after a rate limit/);
   const changed=await check({headChanged:true});assert.match(changed.error,/head moved or stopped/);
   const failed=await check({headFailure:true});assert.equal(failed.requests,0);assert.match(failed.error,/could not face straight ahead/);
   console.log('PASS: real walking camera gate and scheduler resolve active-turn dependency; provider cooldown remains authoritative.');

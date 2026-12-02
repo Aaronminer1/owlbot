@@ -17,7 +17,7 @@ let payload;const video={videoWidth:480,videoHeight:640,srcObject:{getVideoTrack
 Object.assign(box,{Date,Promise,setTimeout,clearTimeout,HEAD:{generation:7},S:{cameraFacing:'front'},NW:{},
  $:id=>id==='#vid'?video:{value:id==='#walkForwardCamera'?'front':'configured-test',textContent:''},
  enableCamera:async()=>true,localVisionRoute:()=> 'cloud',localVisionReady:()=>false,grabFrameDataUrl:async()=> 'data:image/jpeg;base64,test',
- PROVIDERS:{},mindHeaders:()=>({}),mindFetch:async(url,opts)=>{payload=JSON.parse(opts.body);return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(valid)}}]})};}
+ PROVIDERS:{},reserveModelRateSlot:async()=>({testReservation:true}),mindHeaders:()=>({}),mindFetch:async(url,opts)=>{payload=JSON.parse(opts.body);return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(valid)}}]})};}
 });
 (async()=>{
  const result=await box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,target:'bucket'});

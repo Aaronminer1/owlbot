@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/growbot-brain.html'),'utf8');
 assert.match(html,/name:"speak",description:/,'speech handler must also have a discoverable tool schema');
-const box={musicGroundReply:text=>text};vm.createContext(box);
+const box={musicGroundReply:text=>text};require('./helpers/intentions.cjs')(box);vm.createContext(box);
 vm.runInContext(html.slice(html.indexOf('function quietPhysicalRequest('),html.indexOf('function groundedSpokenReply(')),box);
 for(const request of ['Andrew take a bow','Andrew center your head','Andrew look straight ahead']){
   for(const result of ['Pico completed the bow and rise within saved calibration; physical movement is not measured.',
@@ -62,15 +62,15 @@ box.tool('speak',{text:'The floor is clear.'},{speechRequest:'Tell me what you s
 assert.deepEqual(box.spoken,['The floor is clear.']);
 box.tool('speak',{text:'Is that a radio?'},{speechRequest:'Explore the room'});
 assert.deepEqual(box.spoken,['The floor is clear.','Is that a radio?']);
-box.APP={resting:false,settings:false};box.MIND={motionArmed:true,pendingAgentEvent:null};box.setTimeout=()=>0;
+box.APP={resting:false,settings:false};box.MIND={motionArmed:true};box.setTimeout=()=>0;
 vm.runInContext(html.slice(html.indexOf('function scheduleRouteRecovery('),html.indexOf('function handleDirectBodyIntent(')),box);
 assert.equal(box.scheduleRouteRecovery('forward','box on the next foot placement'),true);
-const recovery=box.MIND.pendingAgentEvent;
+const recovery=box.pendingAgentEvent()?.text;
 assert.match(recovery,/inspect another direction/);assert.match(recovery,/obstruction may move/);
-box.scheduleRouteRecovery('forward','same box');assert.equal(box.MIND.pendingAgentEvent,recovery,'direct and tool failure handlers do not duplicate recovery');
-box.APP.resting=true;box.MIND.pendingAgentEvent=null;
+box.scheduleRouteRecovery('forward','same box');assert.equal(box.pendingAgentEvent()?.text,recovery,'direct and tool failure handlers do not duplicate recovery');
+box.APP.resting=true;box.cancelAgentEvents('sleep');
 assert.equal(box.scheduleRouteRecovery('forward','box'),false,'Sleep cannot launch recovery');
-assert.equal(box.MIND.pendingAgentEvent,null);
+assert.equal(box.pendingAgentEvent(),null);
 box.APP.resting=false;box.MIND.motionArmed=false;
 assert.equal(box.scheduleRouteRecovery('forward','box'),false,'master motor off cannot launch recovery');
 console.log('PASS: quiet physical actions and recovery; requested conversation and urgent warnings preserved; explicit speak tool cannot bypass quiet action policy.');

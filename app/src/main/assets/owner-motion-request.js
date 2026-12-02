@@ -59,6 +59,7 @@ function acceptOwnerMotionRequest(text){
   try{localStorage.setItem(OWNER_MOTION_KEY,JSON.stringify(OWNER_MOTION));}catch(e){}
   if(typeof refreshMotionButton==='function')refreshMotionButton();
   if(holdRequested){
+    if(typeof cancelAgentEvents==='function')cancelAgentEvents('Owner requested Stop or feet still');
     // A halt must not wait behind a pending ACK and then replay queued motion.
     if(typeof invalidateBodyCommandQueue==='function')invalidateBodyCommandQueue('Owner requested feet still');
     // Discard deferred leg commands, not the person's conversation queue.
