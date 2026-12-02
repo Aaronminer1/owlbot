@@ -122,6 +122,20 @@ DEADMAN_MS = 700          # settle and hold if drive intent goes quiet
 POLL_MS = 20              # main-loop cadence: ticks the act engine ~50Hz and polls for frames
 BOOT_MS = time.ticks_ms()
 
+def read_reset_evidence():
+    """Read reset latches only; never change power/reset registers or probe VSYS."""
+    result = {'machine_reset_cause': machine.reset_cause()}
+    try:
+        if 'RP2350' in os.uname().machine:
+            # Raspberry Pi pico-sdk: POWMAN_CHIP_RESET and WATCHDOG_REASON.
+            result['rp2350_chip_reset'] = machine.mem32[0x4010002c]
+            result['watchdog_reason'] = machine.mem32[0x400d8008]
+    except Exception:
+        result['registers_unavailable'] = True
+    return result
+
+BOOT_RESET_EVIDENCE = read_reset_evidence()
+
 NET_TIMEOUT_S = 6         # bound on every socket op; must stay well under WDT_MS
 PING_MS = 10000           # fixed cadence; incoming motor traffic must not starve pings
 HEARTBEAT_MS = 5000       # application proof-of-life visible to existing browser onAck
@@ -335,12 +349,13 @@ def _controller_diagnostics():
     result = {
         "host": "Pico 2 W",
         "board": "Waveshare Pico Servo Driver",
-        "firmware": "owlbot-pico-7.16-sonar1",
+        "firmware": "owlbot-pico-7.19-inline-steering2",
         "servo_channels": 16,
         "protocol": 2,
         "uptime_ms": time.ticks_diff(time.ticks_ms(), BOOT_MS),
         "link": dict(LINK_DIAG),
         "reset_cause": machine.reset_cause(),
+        "reset_evidence": BOOT_RESET_EVIDENCE,
         "micropython": os.uname().release,
     }
     try:
@@ -481,6 +496,14 @@ def _handle(s, pl):
                     state = pico_head.status()
                 _ack(s,m,True,state=state)
             elif action=="info":
+                if m.get('compact') is True:
+                    # Motion polling needs progress, not all 16 calibration
+                    # records and a duplicate saved gait on every round trip.
+                    state = channels.status()
+                    state.pop('channels', None)
+                    _ack(s,m,True,channel_state=state,named_walk=named_walk.status(),
+                         named_turn=named_turn.status())
+                    return 'cal'
                 extra = {'body_contract': shared_body.capabilities()} if shared_request else {}
                 extra['stock_pose'] = stock_fanout.status()
                 extra['pose_handoff'] = 'stock-pose-hold-v1'
@@ -513,9 +536,9 @@ def _handle(s, pl):
                     if named_walk.running or named_turn.running:
                         raise ValueError('stop_named_motion_before_pose_handoff')
                     from body_handoff import transfer
-                    state=transfer(stock_fanout,channels,lambda: named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles')))
+                    state=transfer(stock_fanout,channels,lambda: named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering')))
                 else:
-                    state=named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'))
+                    state=named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering'))
                 if head: head.support()
                 _ack(s,m,True,named_walk=state,physical_feedback=False)
             elif action=='walk_keepalive':
@@ -524,7 +547,7 @@ def _handle(s, pl):
                 state=named_walk.continue_after_vision(m.get("run_id"),m.get("completed_cycles"),m.get("path_clear"))
                 _ack(s,m,True,named_walk=state,physical_feedback=False)
             elif action=="walk_preview":
-                state=named_walk.preview_next_cycle(m.get('run_id'),m.get('next_cycle'),m.get('path_clear'),m.get('capture_offset_ms'))
+                state=named_walk.preview_next_cycle(m.get('run_id'),m.get('next_cycle'),m.get('path_clear'),m.get('capture_offset_ms'),m.get('steering'))
                 _ack(s,m,True,named_walk=state,physical_feedback=False)
             elif action=="walk_halt":
                 named_walk.cancel(release=False)

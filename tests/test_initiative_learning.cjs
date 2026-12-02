@@ -9,7 +9,7 @@ const box={Date:{now:()=>clock},Math,APP:{settings:false,resting:false},MIND:{on
   humanEngagementRecent:()=>false,bodyControllerReady:()=>true,bodyEmbodimentReady:()=>true,bodyBenchControlReady:()=>true,
   retireEmbodimentImpossibleSelfTask:()=>'',retireFixatedMission:()=>'',retireDetachedOrCoolingSelfTasks:()=>'',retireStaleBlockedSelfWork:()=>'',activateNextTask:()=>{},
   autonomySave:()=>{},intrinsicMotiveSummary:()=>'curiosity and exploration',taskSummary:t=>t.title,setInitiativeMode:m=>m};
-vm.createContext(box);vm.runInContext(part('function chooseInitiativeMode(','function freshLine('),box);
+vm.createContext(box);vm.runInContext(part('function personalGoalMotionAvailable(','function adoptBestPersonalGoal('),box);vm.runInContext(part('function chooseInitiativeMode(','function freshLine('),box);
 let event=box.nextAutonomyCycle();assert.match(event,/AUTONOMY CYCLE/);assert.match(event,/nobody requested it/,'initiative does not require a sensor event or user');
 assert.equal(box.nextAutonomyCycle(),'','cycle cadence must prevent polling/request floods');
 clock+=60000;box.AUTONOMY.world=[{t:clock}];assert.equal(box.chooseInitiativeMode(null,null,false,true,clock),'explore','quiet unchanged scene permits chosen exploration');

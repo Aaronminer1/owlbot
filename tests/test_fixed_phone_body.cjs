@@ -1,0 +1,25 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const base=path.join(__dirname,'../app/src/main/assets');
+const head=fs.readFileSync(path.join(base,'head-controller.js'),'utf8').replace(/\r\n/g,'\n');
+const walk=fs.readFileSync(path.join(base,'named-walk.js'),'utf8').replace(/\r\n/g,'\n');
+let commands=0;let forward='front';
+const b={Date,S:{bodyProfile:'dog6base',cameraFacing:'front'},HEAD:{generation:3,viewGeneration:2,stateAt:0},$:()=>({value:forward}),headReady:()=>true,headSemanticPosition:()=>{throw Error('Fixed phone must not depend on head telemetry');},walkNavigationError:(k,m)=>Error(m),headRequest:async()=>{commands++;throw Error('No head installed');}};
+vm.createContext(b);
+vm.runInContext(head.slice(head.indexOf('function headCapabilitySnapshot('),head.indexOf('function headMessage(')),b);
+vm.runInContext(walk.slice(walk.indexOf('function assertWalkingHeadView('),walk.indexOf('async function checkNamedWalkPathAligned(')),b);
+(async()=>{
+ assert.equal(b.headCapabilitySnapshot().state,'not_installed');
+ const v=await b.readWalkingHeadView('front');assert.equal(v.bodySector,'forward');assert.equal(v.poseKnown,true);assert.equal(commands,0);
+ assert.equal(b.headCameraView('back').bodySector,'behind');
+ b.assertWalkingHeadView({cameraFacing:'front',headView:v});
+ forward='back';assert.throws(()=>b.assertWalkingHeadView({cameraFacing:'front',headView:v}),/corridor/);
+ forward='';assert.equal(b.headCameraView().poseKnown,false);await assert.rejects(b.readWalkingHeadView('front'));
+ forward='front';b.S.bodyProfile='dog6';assert.throws(()=>b.headCameraView(),/telemetry/);
+ b.S.bodyProfile='dog6base';
+ vm.runInContext(head.slice(head.indexOf('function headRequest('),head.indexOf('function connectHead(')),b);
+ await assert.rejects(b.headRequest('move',{pan:1}),/No pan\/tilt/);
+ vm.runInContext(head.slice(head.indexOf('async function headMove('),head.indexOf('function headFaceTrackingRequested(')),b);
+ assert.match(await b.headMove({pan:1},true),/No pan\/tilt/);
+ assert.match(walk,/S\.bodyProfile!=='dog6base'&&typeof headMove/);
+ console.log('PASS fixed-phone forward/rear views, unknown mounting, stale-view rejection, no head telemetry or movement commands.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

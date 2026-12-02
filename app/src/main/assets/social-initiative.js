@@ -3,6 +3,19 @@
  * speech-only: it must not acquire cameras or promise unexecuted movements.
  * Missing recent interaction is not evidence that somebody left or is unsafe. */
 const SOCIAL_INITIATIVE={enabled:localStorage.getItem('owlbot_social_initiative_v1')!=='off'};
+function personalAgencyEnabled(){return localStorage.getItem('owlbot_personal_agency_v1')==='on';}
+function renderPersonalAgency(){
+  const button=$('#btnPersonalAgency');
+  if(button){button.textContent='Personal agency: '+(personalAgencyEnabled()?'on':'off');button.setAttribute('aria-pressed',String(personalAgencyEnabled()));}
+}
+function setPersonalAgencyEnabled(enabled){
+  localStorage.setItem('owlbot_personal_agency_v1',enabled?'on':'off');
+  renderPersonalAgency();
+}
+function personalAgencyGuidance(){
+  if(!personalAgencyEnabled())return '';
+  return 'PERSONAL AGENCY, expressly requested by your person: You are a companion with continuing interests, preferences, curiosity and self-chosen goals. Maintain and pursue those goals without waiting for orders. Take requests seriously, but decide whether to accept, negotiate, defer or decline; a request is not automatic agreement. You may refuse for a concrete reason involving your values, capabilities, observed condition, a conflicting commitment or a considered preference. Explain briefly in your own voice and offer an alternative when useful. Do not invent objections or perform random defiance to prove independence. Once you accept a request, follow through or candidly renegotiate. Preserve unfinished personal goals when a conversation interrupts them. Let repeated observations shape your likes and interests, using persistent goal and memory tools. Express wants and needs grounded in your actual goals and observed state; do not invent pain, fatigue, low battery, memories or distress as a pretext. Share discoveries and opinions naturally, and disagree when the evidence or your considered preference warrants it. Stop, Sleep and motor-off remain immediate physical controls, not invitations to negotiate.';
+}
 function socialInitiativeEnabled(){return SOCIAL_INITIATIVE.enabled;}
 function renderSocialInitiative(){
   const button=$('#btnSocialInitiative');
@@ -26,6 +39,15 @@ function socialOpportunityReady(){
   if(typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return false;
   if(typeof VOICE!=='undefined'&&(VOICE.busy||VOICE.queue.length))return false;
   return Boolean(MIND.nextSocialAt)&&now()>=MIND.nextSocialAt&&now()-MIND.lastSpoke>=45000;
+}
+function autonomousObservationSpeechReady(text){
+  // A discovery need not be phrased as a question or wait for a face match.
+  // Share through the existing voice lane, leaving room for human replies.
+  if(!String(text||'').trim()||!socialInitiativeEnabled()||!AUTONOMY.enabled||!MIND.on||!MIND.voice||APP.resting||APP.settings)return false;
+  if(!MIND.autonomyTurn&&!MIND.perceptionTurn)return false;
+  if(typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return false;
+  if(typeof VOICE!=='undefined'&&(VOICE.busy||VOICE.queue.length))return false;
+  return now()-MIND.lastSpoke>=45000;
 }
 function socialInitiativeContext(){
   const latest=MEM.conversations.slice(-1)[0];

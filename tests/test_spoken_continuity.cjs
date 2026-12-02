@@ -41,6 +41,7 @@ b.rememberDeliveredSpeech('Yes, blue! You got it.',{action:'finish'});
 assert.equal(b.MEM.sharedActivity.state,'closed');
 assert.match(b.spokenContinuityContext(),/do not fabricate hotter\/colder/);
 // The full system-prompt entry point covers social, local, and executive routes.
+b.OwlNavigation=require('../app/src/main/assets/navigation-vision.js');
 b.buildExecutiveContext=()=> 'BASE';
 b.spokenAnswerContract=()=> '';
 vm.runInContext(html.slice(html.indexOf('function systemPrompt('),html.indexOf('/** Is there enough configuration',html.indexOf('function systemPrompt('))),b);

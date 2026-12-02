@@ -13,8 +13,9 @@ function headEvent(reason){
 function headHeartbeatNeeded(){return headReady()&&!HEAD.heartbeatPending&&HEAD.pending.size===0&&Date.now()-HEAD.lastSent>=700&&
   (separateHead()||Boolean(HEAD.state?.holding&&(APP.settings||!APP.resting)));}
 function separateHead(){return $('#headRoute').value==='esp32';}
-function headReady(){return separateHead()?(HEAD.ready&&HEAD.ws?.readyState===1&&Date.now()-HEAD.lastSeen<3000):bodyControllerReady();}
+function headReady(){if(typeof S!=='undefined'&&S.bodyProfile==='dog6base')return false;return separateHead()?(HEAD.ready&&HEAD.ws?.readyState===1&&Date.now()-HEAD.lastSeen<3000):bodyControllerReady();}
 function headCapabilitySnapshot(){
+  if(typeof S!=='undefined'&&S.bodyProfile==='dog6base')return {tool:'look_at',availableInSoftware:true,installed:false,state:'not_installed',reason:'Phone fixed to the body; no pan or tilt servos',controllerResponding:false,commandedPose:null,holding:false,moving:false,physicalPositionMeasured:false,servoPowerMeasured:false,usage:'Use the selected camera for sight. Turning the view requires a separately authorized body turn.'};
   const responding=headReady(),age=HEAD.stateAt?Date.now()-HEAD.stateAt:null;
   const fresh=responding&&age!==null&&age>=0&&age<3000;
   const paused=APP.resting?'sleeping':APP.settings?'settings open':!MIND.gazeArmed?'Gaze disabled in Controls':null;
@@ -30,6 +31,14 @@ function headViewChanged(){
   if(typeof MIND!=='undefined'){MIND.visionReport='';MIND.visionReportAt=0;MIND.lastVisionEvidence=null;}
 }
 function headCameraView(facing=S.cameraFacing){
+  if(S.bodyProfile==='dog6base'){
+    const forward=$('#walkForwardCamera')?.value;
+    const mapped=['front','back'].includes(forward)&&['front','back'].includes(facing);
+    return {cameraFacing:facing,forwardCamera:forward||null,bodySector:mapped?(facing===forward?'forward':'behind'):'unknown',
+      pan:mapped?0:null,tilt:mapped?0:null,stateAgeMs:null,viewGeneration:HEAD.viewGeneration||0,headGeneration:HEAD.generation,
+      poseKnown:mapped,mountType:'fixed',physicalPositionMeasured:false,
+      reference:'owner-configured fixed phone mounting; no head servos or measured angular pose',bodyHeadingChangedByLook:false};
+  }
   const age=HEAD.stateAt?Date.now()-HEAD.stateAt:null;
   const pan=headSemanticPosition('pan',HEAD.state),tilt=headSemanticPosition('tilt',HEAD.state);
   const known=headReady()&&age!==null&&age>=0&&age<3000&&HEAD.state?.holding===true&&!HEAD.state.moving&&
@@ -48,6 +57,7 @@ function headCameraView(facing=S.cameraFacing){
 }
 function headCameraViewMatches(before,after){
   if(!before||!after||before.cameraFacing!==after.cameraFacing||before.forwardCamera!==after.forwardCamera||
+     (before.mountType||'pan_tilt')!==(after.mountType||'pan_tilt')||
      before.viewGeneration!==after.viewGeneration||before.headGeneration!==after.headGeneration)return false;
   if(before.poseKnown!==after.poseKnown)return false;
   return !before.poseKnown||(Math.abs(before.pan-after.pan)<=.06&&Math.abs(before.tilt-after.tilt)<=.06&&before.bodySector===after.bodySector);
@@ -78,6 +88,7 @@ function disconnectHead(manual=true,reason=''){
   headFailPending();HEAD.retryAt=Date.now()+5000;renderHead();
 }
 function headRequest(t,args={},walkAlignment=false,faceAttention=false){
+  if(typeof S!=='undefined'&&S.bodyProfile==='dog6base')return Promise.reject(Error('No pan/tilt head is installed; the phone mount is fixed'));
   // Phone holder: head speed never follows the body's walking pace.
   if(t==='move')args={...args,slow:true};
   // A deliberate look, manual adjustment, or walking alignment owns the head.
@@ -154,6 +165,7 @@ function headStop(){
   return headRequest('stop').then(()=>true).catch(()=>false);
 }
 async function headMove(values,owner=false,walkAlignment=false){
+  if(typeof S!=='undefined'&&S.bodyProfile==='dog6base')return 'No pan/tilt head is installed; the phone is fixed to the body.';
   if(!owner&&(APP.resting||APP.settings))return 'Head gaze is paused while asleep or in Settings';
   if(!owner&&!MIND.gazeArmed)return 'Head gaze is paused: Gaze is disabled in Controls';
   if(typeof BODY_BOW!=='undefined'&&BODY_BOW.active)return 'Head look deferred while the bow owns the head';

@@ -1,10 +1,24 @@
-# Experimental shared Pico body controller — 7.16-sonar1
+# Experimental shared Pico body controller — 7.19-inline-steering2
 
 Start with [the controller review guide](../../docs/PICO-CONTROLLER.md).
 This is OwlBot's adaptation of the GrowBot protocol/driver for a calibrated
 slide-driven body, not official GrowBot firmware or a universal servo map.
 It uses the repository's PolyForm Noncommercial license and retained upstream
 notices. No model weights, MicroPython binaries or device configuration are bundled.
+
+## Current fixed-phone body
+
+The current wiring is left rear leg channel 0, left front leg 1, right rear leg 2,
+right front leg 3, Turn 4, and Slide 5. Pan/tilt and the ultrasonic sensor are
+currently absent. This is a wiring reference, not embedded calibration: commission
+channel names, endpoints, physical turn direction and the walking plan on each body.
+The phone uses its front/selfie camera in the tested mount. Select the camera that
+actually faces forward on yours. Legacy head-capable layouts remain supported.
+
+Walking steering uses calibrated Closed/Open travel and returns to Closed during
+the gait. The firmware maximum is 0.32; app correction preferences remain local.
+Reset diagnostics record hardware reset evidence separately from radio recovery.
+See [the 7.75 app update](../../docs/UPDATE-7.75.md) for reconnection behavior.
 
 ## Files and ownership
 
@@ -13,6 +27,7 @@ notices. No model weights, MicroPython binaries or device configuration are bund
 | main.py / relay_chip.py | Identical entrypoints: Wi-Fi/TLS/WebSocket, dispatch, heartbeats, recovery |
 | PicoRobotics.py | GPIO/PCA9685 output, calibration and retained head ports |
 | servo_channels.py | Saved channel names/endpoints and paced output |
+| walking_steering.py | Phase-synchronized walking correction, capped at 32% of calibrated turn travel |
 | named_gait.py / named_turn.py | Taught walking sequence and bounded turn with return Closed |
 | pico_head.py / gimbal_engine.py | Paced head positioning and optional holding; head cap 400 microseconds/second |
 | body_bow.py / body_handoff.py | Calibrated front-leg/head bow and motion ownership handoff |
@@ -28,7 +43,7 @@ Disconnect servo power and pause the controlling app. Back up the Pico's current
 files outside Git. Use MicroPython for **your exact wireless Pico board**; the
 maintainer's test used Pico 2 W with MicroPython 1.28.0.
 
-Copy the 16 Python modules in this directory to the Pico filesystem, choosing
+Copy the Python modules in this directory (including `walking_steering.py`) to the Pico filesystem, choosing
 `main.py` as the boot entrypoint. `relay_chip.py` is an identical source mirror,
 not a second service to launch. Create a local `secrets.py` from the example.
 Do not upload the entire repository or overwrite existing calibration blindly.

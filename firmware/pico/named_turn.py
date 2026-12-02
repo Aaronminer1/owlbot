@@ -1,14 +1,28 @@
 """One owner-taught diagonal turn. No guessed opposite-direction gait."""
 from named_gait import NamedGait
 import time
+import json
 
 class NamedTurn(NamedGait):
     def __init__(self, channels):
         super().__init__(channels, 'named_turn.json')
         self.plan=None
         self.error=None
+        self.speed_limit=1600
+        self.settings_error=None
+        try:
+            with open('turn_settings.json') as f:settings=json.load(f)
+            speed=settings['speed_limit_us_s']
+            if type(speed) is not int or not 20<=speed<=1600:
+                raise ValueError('invalid_turn_speed_limit')
+            self.speed_limit=speed
+        except OSError as error:
+            if not error.args or error.args[0]!=2:self.settings_error='turn_settings_unreadable'
+        except (ValueError,KeyError,TypeError):
+            self.settings_error='turn_settings_invalid'
 
     def start_turn(self, walk, turn_channel, binding, pattern='a', fraction=1):
+        if self.settings_error:raise ValueError(self.settings_error)
         if self.running: raise ValueError('turn_already_running')
         if pattern not in ('a','b'): raise ValueError('unknown_turn_pattern')
         if type(fraction) not in (int, float) or not 0.02 <= fraction <= 1:
@@ -37,7 +51,8 @@ class NamedTurn(NamedGait):
         sequence=[steps[first[0]],steps[first[1]],turn_step(endpoints['open']),steps[first[2]],steps[first[3]],
                   steps[second[0]],steps[second[1]],turn_step(endpoints['closed']),steps[second[2]],steps[second[3]]]
         plan=dict(version=1,name='Taught Turn',cycles=1,steps=sequence,
-                  speed_us_s=walk.get('speed_us_s',150),lift_percent=walk.get('lift_percent',50),
+                  # An optional per-body turn limit does not alter walking pace.
+                  speed_us_s=min(walk.get('speed_us_s',150),self.speed_limit),lift_percent=walk.get('lift_percent',50),
                   paired_feet=True,settle_ms=walk.get('settle_ms',20))
         self.validate(plan)
         if self.channels.active is not None or self.channels.queue: raise ValueError('movement_active')
@@ -73,6 +88,7 @@ class NamedTurn(NamedGait):
     def status(self):
         result=super().status()
         result.update(available=True,kind='taught_turn',direction='unverified',return_endpoint='closed',
+                      turn_speed_limit_us_s=self.speed_limit,turn_settings_error=self.settings_error,
                       turn_protocol=2,pattern=getattr(self,'pattern',None),
                       partial_turn=True,turn_fraction=getattr(self,'fraction',1))
         return result

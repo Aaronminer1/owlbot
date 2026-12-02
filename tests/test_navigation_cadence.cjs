@@ -1,0 +1,12 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../app/src/main/assets/named-walk.js'),'utf8');
+const b={Promise};vm.createContext(b);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),b);
+(async()=>{let now=0,checks=0,resolve;const grants=[];
+ const worker=b.createWalkPreviewWorker({clock:()=>now,guard(){},halt:async()=>{},check:()=>{checks++;return new Promise(r=>resolve=r);},grant:async(boundary,left,view)=>{now+=200;grants.push({boundary,capturedAt:view.capturedAt});return {approvedBoundary:boundary};}});
+ worker.request(1);now=1800;resolve({capturedAt:0});await worker.wait();assert.equal(checks,1);
+ worker.request(1);assert.equal(checks,1,'slow inference must not trigger an immediate redundant same-boundary image');
+ now=2300;worker.request(2);assert.equal(checks,2,'new cycle starts a new check immediately');now=4000;resolve({capturedAt:2300});await worker.wait();
+ now=4700;worker.request(2);assert.equal(checks,2);now=5000;worker.request(2);assert.equal(checks,3,'long cycles still refresh their preview');
+ worker.close();resolve({capturedAt:4900});await worker.wait();assert.equal(grants.length,2,'Stop discards pending refresh');
+ console.log('PASS inference-latency-independent cadence; immediate new-cycle check; bounded long-cycle refresh; Stop discards late result.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

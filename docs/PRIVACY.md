@@ -7,7 +7,9 @@ OwlBot combines phone sensors, conversation, memory, internet tools, and optiona
 - Selected provider, model, voice, body address, pairing code, calibration, and capability settings.
 - Conversations, people/notes, facts, lessons, episodes, goals, tasks, affect, growth, autonomy, and self-model state.
 - Optional facial-recognition descriptors and names.
-- API key and hardened body token encrypted through Android Keystore-backed AES-GCM storage.
+- Provider API keys, ChatGPT OAuth tokens/account registrations, and hardened body token encrypted through Android Keystore-backed AES-GCM storage.
+
+OpenAI sign-in tokens are not exposed through the WebView; account labels and sign-in status are. Use Sign out for each saved account to remove its local tokens and attempt remote revocation; account access can also be managed in ChatGPT. The API-key clear control is separate from ChatGPT account sign-out. Provider switching uses separate key slots.
 
 Android backup is disabled in the manifest. Clearing app data removes the app’s local state; the UI also exposes targeted memory and face deletion controls. Verify deletion behavior on your Android version before relying on it.
 
@@ -15,7 +17,8 @@ Android backup is disabled in the manifest. Clearing app data removes the app’
 
 | Feature | Recipient | Potential data |
 |---|---|---|
-| Cloud mind | User-selected Ollama/compatible endpoint | Released transcript, prompt, relevant memories, sensor summary, tool results, and current camera frame when cloud vision is enabled |
+| Cloud mind | User-selected OpenAI/Ollama/compatible endpoint | Released transcript, prompt, relevant memories, sensor summary, tool results, and current camera frame when cloud vision is enabled |
+| ChatGPT sign-in | OpenAI authorization service | Browser account sign-in, scoped authorization, per-install host identifier and issued client registration; encrypted tokens remain in the native app |
 | Android TTS | Speech engine selected in Android settings | Text selected for speech; provider behavior depends on the installed engine |
 | Android speech recognition | Device/vendor recognition service | Audio from the active push-to-talk session |
 | Weather | Open-Meteo | Latitude/longitude and forecast parameters |
@@ -71,7 +74,7 @@ Never paste a real credential into GitHub. If exposed:
 
 ## Permissions
 
-The manifest requests internet/network state, Wi-Fi state, location, activity recognition, camera, microphone, wake lock, vibration, and installed-package visibility. Some are optional at runtime; `QUERY_ALL_PACKAGES` is broad and exists for experimental app discovery. A production design should replace it with narrower package queries or user-selected intents where possible.
+The manifest requests internet/network state, Wi-Fi state, location, activity recognition, camera, microphone, wake lock, vibration, and visibility of launchable apps and declared integrations. Some permissions are optional at runtime.
 
 ## User responsibility
 

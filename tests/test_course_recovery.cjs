@@ -4,12 +4,12 @@ const source=fs.readFileSync(path.join(root,'walk-stream.js'),'utf8');
 const tick=()=>new Promise(setImmediate);
 function fixture(mode='normal'){
  let walks=0,turns=0,checks=0,rejectWalk,rejectTurn,resolveTurn;const calls=[];
- const b={Date,Promise,AbortController,APP:{resting:false,settings:false},MIND:{on:false},NW:{running:false},CHANNEL_SETUP:{generation:1},bodyControllerReady:()=>true,motorControlAvailable:()=>true,ensureMotorControlForAction:()=>({ok:true}),queueMicrotask,mindTick(){},
+ const b={walkVisionClock:()=>Date.now(),assertWalkingHeadView:()=>{},Date,Promise,AbortController,APP:{resting:false,settings:false},MIND:{on:false},NW:{running:false},CHANNEL_SETUP:{generation:1},bodyControllerReady:()=>true,motorControlAvailable:()=>true,ensureMotorControlForAction:()=>({ok:true}),queueMicrotask,mindTick(){},
   runNamedForwardWalk:async o=>{calls.push({kind:'walk',options:o});walks++;
    if(walks===1||mode==='repeat'){if(mode==='hazard')throw Error('blocked');throw Object.assign(Error('drift'),{courseCorrection:'right',completedCycles:mode==='repeat'?0:4});}
    o.onProgress({completed_cycles:1});return await new Promise((r,j)=>rejectWalk=j);
   },
-  checkNamedWalkPath:async()=>{checks++;if(mode==='stale')throw Error('stale camera');return mode==='cleared'?{path:'clear'}:{path:'clear',steering:mode==='disagree'?'left':'right'};},
+  checkNamedWalkPath:async()=>{checks++;if(mode==='stale')throw Error('stale camera');return mode==='cleared'?{path:'clear'}:{path:'clear',steering:mode==='disagree'?'left':'right',capturedAt:Date.now()};},
   runDriveTurn:async(d,o)=>{turns++;assert.equal(d,'right');assert.equal(o.fraction,mode==='repeat'?[.08,.12,.16][turns-1]:.08);calls.push({kind:'turn',fraction:o.fraction});if(mode==='stop-turn'||mode==='disconnect')await new Promise((r,j)=>{resolveTurn=r;rejectTurn=j});o.sessionGuard();},
   channelCommand:async name=>{calls.push({kind:name});if(name==='walk_halt')rejectWalk?.(Error('stop'));if(name==='turn_halt')rejectTurn?.(Error('stop'));}
  };vm.createContext(b);vm.runInContext(source,b);return {b,calls,counts:()=>({walks,turns,checks}),resolveTurn:()=>resolveTurn?.()};

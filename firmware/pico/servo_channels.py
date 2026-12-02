@@ -122,7 +122,7 @@ class ServoChannels:
         self.board.calibration_port=None
         self.board.releaseAll()
 
-    def move(self, targets, calibration=False, speed=100, parallel=False, stock_walk=False, walk_support=False):
+    def move(self, targets, calibration=False, speed=100, parallel=False, stock_walk=False, walk_support=False, synchronized=False, speed_limits=None):
         if not isinstance(targets,list) or not 1<=len(targets)<=16:
             raise ValueError("one_to_sixteen_targets_required")
         if parallel and (calibration or len(targets)>2):
@@ -147,6 +147,12 @@ class ServoChannels:
             validated.append((ch,pulse))
         if parallel and len(set(ch for ch,pulse in validated)) != len(validated):
             raise ValueError("duplicate_paired_channel")
+        if synchronized and (not parallel or calibration or len(validated)!=2):
+            raise ValueError('synchronized_move_requires_two_calibrated_targets')
+        if speed_limits is not None and (not synchronized or not isinstance(speed_limits,dict) or any(
+                type(ch) is not int or ch not in [c for c,p in validated] or type(limit) is not int or not 20<=limit<=1600
+                for ch,limit in speed_limits.items())):
+            raise ValueError('invalid_synchronized_speed_limits')
         # Internal taught-walk preparation only; never a wire-protocol option.
         # Re-engage an unknown leg at Down, not at an invented midpoint that
         # lifts an already planted foot before putting it down again. This is
@@ -185,6 +191,11 @@ class ServoChannels:
         head_move=any(ch in head_ports or self.channels[ch].get('group')=='head' for ch,pulse in validated)
         ceiling=150 if calibration or head_move else (2000 if stock_walk else 1600)
         self.calibration=bool(calibration);self.speed=max(20,min(ceiling,int(speed)))
+        self.parallel_speeds=None
+        if synchronized:
+            distances={ch:abs(pulse-self.current.get(ch,self.engagement_position(ch))) for ch,pulse in validated}
+            duration=max(distances[ch]/min(self.speed,(speed_limits or {}).get(ch,self.speed)) for ch,pulse in validated)
+            self.parallel_speeds={ch:(distances[ch]/duration if duration else 0) for ch,pulse in validated}
         return len(validated)
 
     def engagement_position(self, ch):
@@ -209,7 +220,8 @@ class ServoChannels:
             for ch,target in self.queue:
                 current=self.current.get(ch,self.engagement_position(ch))
                 delta=target-current
-                step=max(1,self.speed*min(elapsed,40)/1000)
+                rates=getattr(self,'parallel_speeds',None)
+                step=rates[ch]*min(elapsed,40)/1000 if rates is not None else max(1,self.speed*min(elapsed,40)/1000)
                 current=target if abs(delta)<=step else current+(step if delta>0 else -step)
                 self.current[ch]=current
                 self.board.servoWriteMicros(ch+1,int(current))

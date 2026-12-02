@@ -12,6 +12,7 @@ const box={NW:{running:false},APP:{settings:true,resting:true},CHANNEL_SETUP:{ge
   channelCommand:async(action,args)=>{
     calls.push([action,args]);
     if(action==='info')return {channel_state:{channels:rows,active:null,queued:0,commanded},named_turn:{turn_protocol:2,available:true,run_id:1,running:false,completed_cycles:1,completed_steps:15,total_steps:15},named_walk:{running:false,max_speed_us_s:800},walk_plan:{speed_us_s:800}};
+    if(action==='turn_keepalive')throw Error('no_matching_turn');
     if(action==='turn_run'){commanded={'7':1515};if(stopAfterMove)box.CHANNEL_SETUP.generation++;return {named_turn:{run_id:1}};}
     if(action==='move'){commanded={[args.targets[0].channel]:args.targets[0].pulse_us};if(stopAfterMove)box.CHANNEL_SETUP.generation++;return {accepted:1};}
   }};
