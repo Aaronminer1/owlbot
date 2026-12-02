@@ -34,6 +34,8 @@ phone or flash the Pico. Private voice/runtime integrations remain excluded.
   guarantee, and the error is visible. History remains in RAM where possible.
 - `record_intention` and `inspect_intentions` give Andrew a bounded record of
   commitments, progress, deferrals and reasons for declining ordinary requests.
+  Paged inspection retrieves older records and retained evidence without sending
+  the full ledger on every turn.
   Existing task records are mirrored with owner/self attribution. They remain
   the task scheduler; the ledger does not add another action loop or grant motor
   authority. Deferred review times are context, not executable timers.

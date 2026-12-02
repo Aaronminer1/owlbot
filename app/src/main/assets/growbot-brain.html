@@ -10977,7 +10977,7 @@ async function performBodySequence(args){
 }
 
 const TOOLS = [
-  {type:'function',function:{name:'inspect_intentions',description:'Read durable attributed intentions and interrupted events. Context is not authority to replay actions.',parameters:{type:'object',properties:{}}}},
+  {type:'function',function:{name:'inspect_intentions',description:'Page through durable attributed intentions, including older records outside the executive snapshot. Use id for one record and its retained evidence. Context is not authority to replay actions.',parameters:{type:'object',properties:{offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:16},id:{type:'string'}}}}},
   {type:'function',function:{name:'record_intention',description:'Remember a meaningful choice, commitment, deferral or refusal. Use existing task tools for scheduled goals. This record never schedules actions. Completion is your report with cited tool evidence, not independent verification. Do not create a record for every greeting or joke.',parameters:{type:'object',properties:{id:{type:'string'},title:{type:'string'},status:{type:'string',enum:['considering','accepted','deferred','declined','progress','reported_complete','cancelled','needs_review']},reason:{type:'string'},review_after_minutes:{type:'number',minimum:1,maximum:10080},evidence_ids:{type:'array',maxItems:8,items:{type:'string'}}},required:['title','status','reason']}}},
   narrativeTool(),
   {type:'function',function:{name:'list_stories',description:'List available complete bedtime-story editions and content notes. This is a bounded library, not every classic.',parameters:{type:'object',properties:{}}}},
@@ -11393,7 +11393,7 @@ async function runTool(name, args, context={}){
   // Tool results are evidence with limits, not prose to blindly speak aloud.
   if(typeof improvementWorkAllowed==='function'&&!improvementWorkAllowed(args)&&['create_task','create_personal_goal','schedule_self_action'].includes(name))return 'Self-improvement is off; work not started.';
   if(name==='load_tools')return loadExecutiveTools(args.names);
-  if(name==='inspect_intentions')return JSON.stringify(INTENTIONS.context());
+  if(name==='inspect_intentions')return JSON.stringify(INTENTIONS.inspect(args));
   if(name==='record_intention'){
     try{
       if(args.id?.startsWith('task:'))throw Error('Use update_task or update_owner_task for task records.');

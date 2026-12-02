@@ -26,6 +26,10 @@ const done=q.intention({id:i.id,status:'reported_complete',evidenceIds:[observed
 assert.equal(done.physicalArrivalVerified,false,'a recorded report cannot manufacture physical arrival');
 for(let n=0;n<100;n++)q.syncTask({id:'t'+n,source:'owner',title:'Task '+n,status:'complete',updated:n,evidence:[{text:'Reported finding'}]});
 assert(q.snapshot().intentions.length<=64,'terminal task reports stay bounded');
+const firstPage=q.inspect({limit:8}),secondPage=q.inspect({offset:firstPage.nextOffset,limit:8});
+assert.equal(firstPage.intentions.length,8);assert.equal(secondPage.intentions.length,8);assert.notEqual(firstPage.intentions[0].id,secondPage.intentions[0].id);
+const detail=q.inspect({id:firstPage.intentions[0].id});assert.equal(detail.intentions.length,1);assert(detail.evidence.length>0);
+assert.equal(q.inspect({limit:99}).ok,false);assert.equal(q.inspect({offset:-1}).ok,false);
 assert.equal(q.snapshot().intentions.at(-1).status,'reported_complete');
 assert(q.snapshot().evidence.at(-1).source.includes('not_independently_verified'));
 for(let n=0;n<64;n++)assert(q.enqueue('event '+n));assert.equal(q.enqueue('overflow'),null);assert.match(q.snapshot().error,/full/);

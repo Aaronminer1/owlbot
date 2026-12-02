@@ -59,11 +59,17 @@ function create({storage,clock=Date.now}={}){
  }
  function snapshot(){return {...copy(data),error,durable:!error};}
  const brief=i=>({id:i.id,origin:i.origin,title:clip(i.title,160),status:i.status,reason:clip(i.reason,180),dueAt:i.dueAt,evidenceIds:i.evidenceIds,physicalArrivalVerified:false});
+ function inspect({offset=0,limit=8,id:requestedId}={}){
+  if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>16)return {ok:false,error:'Use a nonnegative offset and limit 1 to 16.'};
+  const items=[...data.intentions].sort((a,b)=>b.updated-a.updated),selected=requestedId?items.filter(i=>i.id===requestedId):items.slice(offset,offset+limit);
+  return {total:items.length,nextOffset:!requestedId&&offset+limit<items.length?offset+limit:null,intentions:copy(selected.map(brief)),
+   ...(requestedId?{evidence:copy(data.evidence.filter(e=>selected.some(i=>i.evidenceIds?.includes(e.id))))}:{}),storageError:error||undefined};
+ }
  function context(){return {pendingEvents:data.events.filter(e=>e.status==='pending').length,
   intentions:copy(data.intentions.filter(i=>!['reported_complete','declined','cancelled'].includes(i.status)).slice(-6).map(brief)),
   recentDecisions:copy(data.intentions.filter(i=>['reported_complete','declined'].includes(i.status)).slice(-2).map(brief)),
   interruptedEvents:copy(data.events.filter(e=>e.status==='interrupted').slice(-2).map(e=>({id:e.id,origin:e.origin,kind:e.kind,text:clip(e.text,200),note:e.note}))),storageError:error||undefined};}
- save();return {enqueue,peek,take,finish,retry,cancelEvents,intention,evidence,syncTask,snapshot,context,generation:()=>generation};
+ save();return {enqueue,peek,take,finish,retry,cancelEvents,intention,evidence,syncTask,snapshot,context,inspect,generation:()=>generation};
 }
 root.OwlIntentions={create};
 if(typeof module!=='undefined'&&module.exports)module.exports=root.OwlIntentions;
