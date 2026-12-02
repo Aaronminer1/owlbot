@@ -129,6 +129,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     private WebView web;
     private boolean activityResumed = false;
     private android.webkit.ValueCallback<Uri[]> fileCallback;
+    private OpenAiClient openAi;
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private volatile String activeTaggedSpeech = "";
@@ -193,7 +194,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     // Only named credential slots are exposed to the bundled page. Values are
     // supplied on the device, never compiled into this host or Gradle config.
     private String checkedSecretName(String name) {
-        if ("mind_api".equals(name) || "voice_api".equals(name)
+        if ("mind_api".equals(name) || "openai_api".equals(name) || "ollama_api".equals(name) || "custom_api".equals(name) || "voice_api".equals(name)
                 || "body_control".equals(name) || "head_control".equals(name)) return name;
         return null;
     }
@@ -356,6 +357,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
             }
         });
 
+        openAi = new OpenAiClient(this, this::toJs, () -> loadSecretValue("openai_api"));
         web.addJavascriptInterface(new Bridge(), "OwlBotNative");
 
         tts = new TextToSpeech(this, status -> {
@@ -1398,6 +1400,20 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
             return loadSecretValue(name);
         }
 
+        @JavascriptInterface public String openAiStatus() { return openAi == null ? "{}" : openAi.status(); }
+        @JavascriptInterface public void openAiSignIn(String account) { if(openAi!=null)openAi.signIn(account); }
+        @JavascriptInterface public void openAiSelect(String account) { if(openAi!=null)openAi.select(account); }
+        @JavascriptInterface public void openAiSignOut() { if(openAi!=null)openAi.signOut(); }
+        @JavascriptInterface public void openAiCancelSignIn() { if(openAi!=null)openAi.cancelLogin(); }
+        @JavascriptInterface public void openAiWelcomeSeen() { if(openAi!=null)openAi.welcomeSeen(); }
+        @JavascriptInterface public void openAiRequest(String id,String mode,String operation,String body) {
+            if(openAi!=null)openAi.request(id,mode,operation,body);
+        }
+        @JavascriptInterface public void openAiCancel(String id) { if(openAi!=null)openAi.cancel(id); }
+        @JavascriptInterface public void openAiUsage() {
+            main.post(() -> startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/settings/usage"))));
+        }
+
         @JavascriptInterface
         public void clearSecrets() {
             getSharedPreferences(SECRET_PREFS, MODE_PRIVATE).edit().clear().apply();
@@ -2418,7 +2434,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     private void toJs(String fn, String arg) {
         final String js = "if(window." + fn + ")window." + fn + "("
                 + org.json.JSONObject.quote(arg == null ? "" : arg) + ");";
-        main.post(() -> web.evaluateJavascript(js, null));
+        main.post(() -> { if (web != null) web.evaluateJavascript(js, null); });
     }
 
     // ------------------------------------------------------------- lifecycle
@@ -2444,6 +2460,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     protected void onPause() {
         super.onPause();
         activityResumed = false;
+        if (openAi != null) openAi.setForeground(false);
         if (sensorManager != null) sensorManager.unregisterListener(this);
         stopLocationUpdates();
         // Backgrounded: stop holding the mic. It comes back in onResume.
@@ -2462,6 +2479,8 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     protected void onResume() {
         super.onResume();
         activityResumed = true;
+        // Resume networking after Android foreground policy is applied.
+        main.postDelayed(() -> { if (activityResumed && openAi != null) openAi.setForeground(true); }, 350);
         if (!hardwareSensorsPaused) {
             startHardwareSensors();
             startLocationUpdates();
@@ -2492,6 +2511,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
         if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
         if (sensorManager != null) sensorManager.unregisterListener(this);
         stopLocationUpdates();
+        if (openAi != null) { openAi.close(); openAi = null; }
         if (tts != null) { tts.stop(); tts.shutdown(); }
         if (recognizer != null) recognizer.destroy();
         if (handsFreeSpeechRecognizer != null) handsFreeSpeechRecognizer.destroy();

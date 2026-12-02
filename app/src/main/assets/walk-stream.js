@@ -2,20 +2,34 @@
  * cancellation or a bounded failure. named-walk.js owns the lower-level gait
  * and fresh-camera approvals; drive-robot.js owns calibrated turn execution.
  *
- * Keep goal state across temporary blockage; do not reuse a prior clear frame.
+ * Keep goals across blockage and link loss; reused views require fresh matching
+ * camera/heading evidence and are never carried through connection recovery.
  * A controller cycle count proves protocol progress, not distance or arrival.
  * Stop aborts pending work, and every resumed await must still pass guard().
  * This file does not write servo calibration or generate joint trajectories.
  * See docs/REVIEW-GUIDE.md for phases, limits and tests. */
 const WALK_STREAM={session:null,sequence:0};
+function walkingConnectionFailure(error){
+  return error?.walkingConnection===true||/ack timeout|socket|connection|transport|offline|not responding|Walk state changed/i.test(String(error?.message||error||''));
+}
+function walkingStableJson(value){
+  if(Array.isArray(value))return '['+value.map(walkingStableJson).join(',')+']';
+  if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+walkingStableJson(value[k])).join(',')+'}';
+  return JSON.stringify(value);
+}
+function walkingChannelContract(rows){
+  return walkingStableJson((rows||[]).filter(c=>c.enabled).map(c=>Object.fromEntries(['channel','name','a_name','b_name','a_us','b_us','center_us','enabled','calibrated'].map(k=>[k,c[k]]))).sort((a,b)=>a.channel-b.channel));
+}
+function walkingControllerContract(info){
+  if(!Array.isArray(info.channel_state?.channels)||!Array.isArray(info.walk_plan?.steps)||!info.walk_plan.steps.length)throw Error('Controller configuration is incomplete; walking request retained for inspection.');
+  return walkingStableJson({channels:walkingChannelContract(info.channel_state.channels),plan:info.walk_plan,protocol:info.named_walk?.protocol,steering:info.named_walk?.inline_steering});
+}
 function walkingStreamStatus(s=WALK_STREAM.session){
   return s?{id:s.id,active:s.active,target:s.target,direction:s.direction,startedAt:s.startedAt,
-    completedCycles:s.completedCycles||0,outcome:s.outcome||'starting',phase:s.phase||'starting',corrections:s.corrections||0,correctionFraction:s.correctionFraction||0,corridor:s.corridor||'',failureKind:s.failureKind||null,recoveryAttempts:s.recoveryAttempts||0,goalRetained:Boolean(s.target||s.corridor||s.direction),...(s.requestedStopReason?{requestedStopReason:s.requestedStopReason,stopReasonIsObservation:false}:{}),physicalArrivalVerified:false}:
+    completedCycles:s.completedCycles||0,outcome:s.outcome||'starting',phase:s.phase||'starting',corrections:s.corrections||0,correctionFraction:s.correctionFraction||0,corridor:s.corridor||'',failureKind:s.failureKind||null,recoveryAttempts:s.recoveryAttempts||0,connectionRecoveries:s.connectionRecoveries||0,connectionWaitMs:s.connectionWaitMs||0,goalRetained:Boolean(s.target||s.corridor||s.direction),...(s.requestedStopReason?{requestedStopReason:s.requestedStopReason,stopReasonIsObservation:false}:{}),physicalArrivalVerified:false}:
     {active:false,physicalArrivalVerified:false};
 }
 function walkNavigationFailure(error){
-  // Classify only recoverable perception failures. A lost link, owner Stop,
-  // or unconfirmed halt must NOT enter the obstacle-retry path.
   if(error?.stopUnconfirmed)return null;
   const reason=String(error?.message||error||'');let kind=error?.navigationKind;
   if(!kind){
@@ -38,8 +52,6 @@ async function walkRecoveryPause(ms,guard,signal){
   guard();
 }
 function cancelWalkingSession(reason='Owner Stop'){
-  // Synchronous cancellation first; stopWalkingStream performs async halts.
-  // Camera ownership remains until gait/steering cleanup finishes.
   const s=WALK_STREAM.session;if(!s?.active)return false;
   s.stopReason=String(reason).slice(0,180);s.active=false;
   NW.abort?.abort();s.correctionAbort?.abort();s.recoveryAbort?.abort();
@@ -47,8 +59,7 @@ function cancelWalkingSession(reason='Owner Stop'){
 }
 // Speech describes the request lifecycle, never raw controller/model payloads.
 function walkingStreamSpeech(status){
-  // Keep controller JSON in diagnostics, not in the spoken conversation.
-  // "Accepted" means the session started checking, never that feet moved.
+  if(status?.active&&status.phase==='waiting_for_connection')return 'I’m reconnecting to my leg controller and keeping the destination.';
   if(status?.accepted&&status.active)return 'Checking the path before I walk.';
   const reason=String(status?.outcome||status?.error||'');
   const progress=Number(status?.completedCycles)>0;
@@ -68,11 +79,8 @@ function walkingStreamSpeech(status){
   return prefix+'I could not confirm that the requested walk completed.';
 }
 function startWalkingStream(args={}){
-  // The caller supplies intent; the local guard, not the model's confidence,
-  // controls whether this session may continue after each asynchronous step.
   if(APP.resting||APP.settings)throw Error('Wake Andrew before walking.');
   if(WALK_STREAM.session?.active||NW.running)throw Error('Already walking; stop before changing course.');
-  if(!bodyControllerReady())throw Error('The Pico is not responding.');
   const motor=ensureMotorControlForAction('start_walking');if(!motor.ok)throw Error(motor.message);
   const direction=args.direction||'forward',target=String(args.target||'').trim();
   if(!['forward','backward'].includes(direction)||target.length>180)throw Error('Use forward/backward and a short visible destination.');
@@ -80,22 +88,63 @@ function startWalkingStream(args={}){
   if(!Number.isFinite(seconds)||seconds<10||seconds>600)throw Error('Reassessment interval must be 10–600 seconds.');
   const corridor=String(args.corridor||'').trim();if(corridor.length>240)throw Error('Keep route guidance under 240 characters.');
   const courseCorrection=direction==='forward'&&args.course_correct!==false&&Boolean(target||corridor);
-  const generation=typeof CHANNEL_SETUP!=='undefined'?CHANNEL_SETUP.generation:null;
+  let generation=typeof CHANNEL_SETUP!=='undefined'?CHANNEL_SETUP.generation:null;
+  const expectedChannels=typeof CHANNEL_SETUP!=='undefined'&&CHANNEL_SETUP.saved?.length?walkingChannelContract(CHANNEL_SETUP.saved):null;
+  let controllerContract=null;
   const s={id:++WALK_STREAM.sequence,active:true,target,direction,corridor,startedAt:Date.now(),completedCycles:0,corrections:0,phase:'starting',recoveryAttempts:0};
   WALK_STREAM.session=s;
+  const ownerGuard=(waiting=false)=>{
+    if(!s.active||WALK_STREAM.session!==s)throw Error(s.stopReason||'Walking request cancelled.');
+    if(APP.resting||APP.settings||(typeof S!=='undefined'&&S.manualDisconnect)||(typeof ownerBodyMotionProblem==='function'&&ownerBodyMotionProblem())||(typeof motorControlAvailable==='function'&&!motorControlAvailable()))throw Error('Walking interrupted by owner pause, rest or motor authority.');
+    if(!waiting&&Date.now()-s.startedAt-(s.connectionWaitMs||0)>seconds*1000)throw Error('Walking reassessment interval reached.');
+  };
   const guard=()=>{
-    if(!s.active||WALK_STREAM.session!==s||Date.now()-s.startedAt>seconds*1000)throw Error(s.stopReason||'Walking reassessment interval reached.');
-    if(APP.resting||APP.settings||!bodyControllerReady()||(generation!==null&&CHANNEL_SETUP.generation!==generation)||(typeof motorControlAvailable==='function'&&!motorControlAvailable()))throw Error('Walking interrupted by rest, motor authority or connection change.');
+    ownerGuard();
+    if(!bodyControllerReady()||(generation!==null&&CHANNEL_SETUP.generation!==generation))throw Object.assign(Error('Walking controller connection changed.'),{walkingConnection:true});
+  };
+  const validateController=info=>{
+    const contract=walkingControllerContract(info);
+    if(expectedChannels&&walkingChannelContract(info.channel_state.channels)!==expectedChannels||controllerContract&&controllerContract!==contract)throw Error('Controller calibration or gait changed; walking request retained for inspection.');
+    controllerContract=contract;
+  };
+  const recoverConnection=async()=>{
+    const waitingAt=Date.now();s.phase='waiting_for_connection';s.failureKind='connection';
+    s.outcome='Keeping destination; reconnecting to the Pico before a fresh path check.';
+    s.recoveryAbort=new AbortController();
+    try{
+      while(true){
+        ownerGuard(true);s.recoveryAttempts++;
+        try{
+          if(!bodyControllerReady()&&typeof repairBodyRuntime==='function')await repairBodyRuntime('retained walking request reconnect');
+          ownerGuard(true);
+          if(bodyControllerReady()){
+            // Discard any interrupted motion before starting a new, freshly
+            // observed approach. Never replay old preview grants or turn calls.
+            await channelCommand('walk_halt');ownerGuard(true);
+            await channelCommand('turn_halt');ownerGuard(true);
+            const info=await channelCommand('info');ownerGuard(true);
+            validateController(info);
+            if(!info.named_walk?.running&&!info.named_turn?.running&&info.channel_state?.active==null&&!info.channel_state?.queued){
+              generation=typeof CHANNEL_SETUP!=='undefined'?CHANNEL_SETUP.generation:null;
+              s.failureKind=null;s.phase='rechecking';s.connectionRecoveries=(s.connectionRecoveries||0)+1;
+              return;
+            }
+          }
+        }catch(error){ownerGuard(true);if(!walkingConnectionFailure(error)&&bodyControllerReady())throw error;}
+        await walkRecoveryPause(3000,()=>ownerGuard(true),s.recoveryAbort.signal);
+      }
+    }finally{s.connectionWaitMs=(s.connectionWaitMs||0)+(Date.now()-waitingAt);s.recoveryAbort=null;}
   };
   s.done=(async()=>{
     let completed=0,correctionsWithoutAdvance=0,lastCorrection='',sameHeadingCorrections=0;
     let recoveryStreak=0,visionFailures=0,detourTurns=0,detourStep=false,lastRecoveryProgress=0;
     const notified=new Set();
     while(s.active){
+      try{
       guard();s.phase='walking';
       try{
         s.outcome=await runNamedForwardWalk({continuous:!detourStep,...(detourStep?{cycles:1}:{}),direction,pace:args.pace,target,corridor,courseCorrection:courseCorrection&&!detourStep,
-          sessionGuard:guard,onProgress:state=>{s.completedCycles=completed+(state.completed_cycles||0);if(state.completed_cycles>0){s.failureKind=null;recoveryStreak=0;visionFailures=0;}s.outcome='walking';}});
+          sessionGuard:guard,onController:validateController,onProgress:state=>{s.completedCycles=completed+(state.completed_cycles||0);if(state.completed_cycles>0){s.failureKind=null;recoveryStreak=0;visionFailures=0;}s.outcome='walking';}});
         if(detourStep){completed=s.completedCycles;detourStep=false;continue;}
         break;
       }catch(error){
@@ -111,18 +160,16 @@ function startWalkingStream(args={}){
           }
           // Protocol/service failures are not obstacles. Stop retrying a broken
           // service after a small budget, retaining the destination in status.
-          // Protocol/service failures are not obstacles. Stop retrying a broken
-          // service after a small budget, retaining the destination in status.
-          // Four failed service runs total (initial run + three retries).
-          // This budget is separate from the whole-session reassessment timer.
           if(failure.kind.startsWith('vision_')&&++visionFailures>3)throw error;
           s.recoveryAbort=new AbortController();
-          await walkRecoveryPause(Math.min(15000,1000*Math.pow(2,Math.min(4,recoveryStreak-1))),guard,s.recoveryAbort.signal);
+          // Inspect an alternate route on the first blockage. Repeated failed
+          // views still back off, so this cannot become a tight retry loop.
+          if(failure.kind!=='blocked'||recoveryStreak>1)await walkRecoveryPause(Math.min(15000,1000*Math.pow(2,Math.min(4,recoveryStreak-1))),guard,s.recoveryAbort.signal);
           guard();
-          if(failure.kind==='blocked'&&direction==='forward'&&recoveryStreak>=2&&detourTurns<2&&args.allow_detour!==false){
+          if(failure.kind==='blocked'&&direction==='forward'&&detourTurns<2&&args.allow_detour!==false){
             s.phase='looking_for_route';
             try{
-              const view=await checkNamedWalkPath(direction,guard,s.recoveryAbort.signal,{detour:true});guard();
+              const view=await checkNamedWalkPath(direction,guard,s.recoveryAbort.signal,{detour:true,target,corridor});guard();
               if(['left','right'].includes(view.direction)){
                 const fresh=()=>{guard();if(!Number.isFinite(view.capturedAt)||walkVisionClock()-view.capturedAt>=2500||walkVisionClock()<view.capturedAt||
                   (view.headGeneration!=null&&HEAD.generation!==view.headGeneration))throw Object.assign(Error('Detour view expired before the turn.'),{navigationKind:'vision_slow'});};
@@ -143,9 +190,17 @@ function startWalkingStream(args={}){
         correctionsWithoutAdvance=advanced?0:correctionsWithoutAdvance+1;
         if(correctionsWithoutAdvance>3)throw Error('Repeated steering without forward progress; destination retained for route reassessment.');
         s.phase='rechecking';s.correctionAbort=new AbortController();
-        const view=await checkNamedWalkPath(direction,guard,s.correctionAbort.signal,{target,corridor,courseCorrection});
+        // This view belongs to this stopped run. Reuse only while both its
+        // heading and floor are fresh; never reuse it after the turn.
+        const reusable=view=>typeof OwlNavigation!=='undefined'&&OwlNavigation.reusable(view,{now:walkVisionClock(),facing:S.cameraFacing,generation:typeof HEAD==='undefined'?null:HEAD.generation,direction:error.courseCorrection});
+        const view=reusable(error.correctionView)?error.correctionView:await checkNamedWalkPath(direction,guard,s.correctionAbort.signal,{target,corridor,courseCorrection});
         s.correctionAbort=null;guard();
         if(!view.steering||view.steering!==error.courseCorrection)continue;
+        const floorFresh=()=>{const age=walkVisionClock()-view.capturedAt;return Number.isFinite(age)&&age>=0&&age<2000;};
+        const fresh=()=>{guard();if(!floorFresh())throw walkNavigationError('vision_slow','Steering view expired; a new view is required.');assertWalkingHeadView(view);};
+        // Return to the session's normal fresh-view/recovery path if this
+        // decision aged out. A slow calibration read must not authorize a turn.
+        if(!floorFresh())continue;
         // Tiny strokes can be lost to floor slip or linkage play. Increase
         // only after a repeated, freshly confirmed same-direction error with
         // little advance; never substitute the full taught turn or edit limits.
@@ -153,11 +208,19 @@ function startWalkingStream(args={}){
         const fraction=[.08,.12,.16][Math.min(2,sameHeadingCorrections)];
         s.correctionFraction=fraction;lastCorrection=view.steering;
         s.phase='correcting';s.outcome='small '+view.steering+' correction';
-        try{await runDriveTurn(view.steering,{fraction,sessionGuard:guard});}
-        catch(e){try{await channelCommand('turn_halt');}catch(haltError){}throw e;}
+        try{await runDriveTurn(view.steering,{fraction,sessionGuard:guard,beforeStart:fresh});}
+        catch(e){try{await channelCommand('turn_halt');}catch(haltError){}if(e.navigationKind==='vision_slow')continue;throw e;}
         guard();s.corrections++;
         // Same session, destination and deadline. The resumed walk captures
         // another aligned frame before any forward command is authorized.
+      }
+      }catch(error){
+        ownerGuard(true);
+        if(!walkingConnectionFailure(error)&&bodyControllerReady())throw error;
+        completed=Math.max(completed,s.completedCycles);
+        await recoverConnection();
+        recoveryStreak=0;visionFailures=0;detourStep=false;detourTurns=0;
+        correctionsWithoutAdvance=0;lastCorrection='';sameHeadingCorrections=0;
       }
     }
   })().catch(error=>{s.outcome=s.stopReason||String(error.message||error);if(!walkNavigationFailure(error))s.failureKind=null;})

@@ -6,6 +6,7 @@ Progress is commanded position, never encoder or physical arrival feedback.
 import json
 import os
 import time
+from walking_steering import WalkingSteering
 
 
 class NamedGait:
@@ -32,6 +33,9 @@ class NamedGait:
         self.walk_support_start = False
         self.preview_cycle = -1
         self.preview_deadline = 0
+        self.steering = None
+        self.steering_cycle = -1
+        self.steering_preview = None
         try:
             with open(filename) as f:
                 self.plan = json.load(f)
@@ -98,11 +102,13 @@ class NamedGait:
         self.error = None
         return clean
 
-    def start(self, direction="forward", path_clear=False, bench=False, continuous=False, pace=None, cycles=None):
+    def start(self, direction="forward", path_clear=False, bench=False, continuous=False, pace=None, cycles=None, steering=None):
         speeds = {'creep':200, 'slow':600, 'fast':1000, 'run':1600}
         if pace is not None and (type(pace) is not str or pace not in speeds):
             raise ValueError('unknown_walk_pace')
         if self.running:
+            if steering != getattr(self,'steering_config',None):
+                raise ValueError('stop_walk_before_changing_steering')
             return self.status()
         if direction not in ("forward", "backward"):
             raise ValueError("unknown_walk_direction")
@@ -128,6 +134,12 @@ class NamedGait:
             [s['position'].lower() for s in steps]==['up','up','back','down','down','up','up','forward','down','down'] and \
             len(set(steps[i]['channel'] for i in (0,1,2,5,6)))==5 and \
             all(steps[a]['channel']==steps[b]['channel'] for a,b in ((0,3),(1,4),(2,7),(5,8),(6,9)))
+        if steering is not None and (not diagonal_walk or direction!='forward' or bench):
+            raise ValueError('inline_steering_requires_visual_forward_diagonal_walk')
+        self.steering = None
+        if steering is not None:
+            self.steering = WalkingSteering(self.channels,steps,steering)
+        self.steering_config = steering
         # Establish support first. Do NOT pre-position the walking slide with
         # all feet down: the first real gait phase lifts its diagonal before
         # moving the slide. From an unknown slide position that first stroke
@@ -151,6 +163,8 @@ class NamedGait:
                     insert_at=next((i for i,s in enumerate(preparation) if s['position'].lower()!='down'),len(preparation))
                     preparation.insert(insert_at,dict(channel=c['channel'], position='Closed'))
         sequence = list(self.plan["steps"])
+        if self.steering:
+            sequence = self.steering.sequence()
         if direction == "backward":
             # Reverse transitions, not merely the list of endpoint commands.
             # The old target for each channel becomes the inverse target.
@@ -175,6 +189,8 @@ class NamedGait:
         self.approved_cycle = 0
         self.preview_cycle = -1
         self.preview_deadline = 0
+        self.steering_cycle = 0
+        self.steering_preview = None
         self.waiting_for_vision = False
         self.index = 0
         self.wait_until = None
@@ -208,6 +224,13 @@ class NamedGait:
                 self.waiting_for_vision = True
                 self.vision_wait_started = time.ticks_ms()
                 return
+            if self.steering and boundary != self.steering_cycle:
+                update=self.steering_preview[1] if self.steering_preview and self.steering_preview[0]==boundary else self.steering.validate_update(None)
+                self.steering.apply(update)
+                self.steering_preview=None
+                self.steering_cycle=boundary
+                self.sequence=self.steering.sequence()
+                self.pending[self.index:self.index+len(self.sequence)]=self.sequence
         self.phase_size=1
         phase=[self.pending[self.index]]
         if self.paired and self.index >= self.preparation_steps:
@@ -219,6 +242,13 @@ class NamedGait:
         support = (self.walk_support_start and self.index < self.preparation_steps
                    and len(phase) == 1 and phase[0]['position'].lower() == 'down')
         options = {'walk_support':True} if support else {}
+        if self.steering and self.index >= self.preparation_steps:
+            turn_target=self.steering.target((self.index-self.preparation_steps)%len(self.sequence))
+            if turn_target:
+                targets.append(turn_target)
+                # Spread the small turn stroke over the slide stroke instead
+                # of snapping to its endpoint or adding a separate turn phase.
+                options.update(synchronized=True,speed_limits={self.steering.channel:self.steering.speed_limit})
         self.channels.move(targets, calibration=False,
                            speed=self.run_speed, parallel=len(targets)==2, **options)
 
@@ -243,7 +273,7 @@ class NamedGait:
         self.lease_at=time.ticks_ms()
         return self.status()
 
-    def preview_next_cycle(self, run_id, next_cycle, path_clear, capture_offset_ms):
+    def preview_next_cycle(self, run_id, next_cycle, path_clear, capture_offset_ms, steering=None):
         """Approve one imminent boundary from a fresh view captured while moving."""
         if not self.running or self.bench or run_id != self.run_id:
             raise ValueError('no_matching_visual_walk')
@@ -259,6 +289,11 @@ class NamedGait:
         age = time.ticks_diff(time.ticks_ms(), self.started) - capture_offset_ms
         if age < 0 or age >= 2500:
             raise ValueError('stale_cycle_preview')
+        if steering is not None and self.steering is None:
+            raise ValueError('inline_steering_not_enabled_for_run')
+        if self.steering:
+            update=self.steering.validate_update(steering)
+            self.steering_preview=(next_cycle,update)
         self.preview_cycle = next_cycle
         self.preview_deadline = time.ticks_add(time.ticks_ms(), 2500 - age)
         self.approved_cycle = next_cycle
@@ -275,6 +310,7 @@ class NamedGait:
             raise ValueError("fresh_cycle_vision_required")
         self.approved_cycle = count
         self.preview_cycle = -1
+        self.steering_preview = None
         self.waiting_for_vision = False
         self._next()
         return self.status()
@@ -327,6 +363,8 @@ class NamedGait:
         steps_per_cycle = max(1, len(steps)) if isinstance(steps, list) else 1
         completed_cycles = self.cycle_offset + min(cycles, max(0, self.index - getattr(self, "preparation_steps", 0)) // steps_per_cycle)
         return dict(available=bool(self.plan), error=self.error, running=self.running,
+                    inline_steering=1,steering_max_fraction=WalkingSteering.MAX_FRACTION,steering_fraction=self.steering.fraction if self.steering else 0,
+                    steering_pattern=self.steering.pattern if self.steering else None,
                     startup_implementation='walk-down-engagement-v1',
                     run_id=self.run_id, completed_steps=self.step_offset+self.index,
                     cycles=cycles, completed_cycles=completed_cycles,

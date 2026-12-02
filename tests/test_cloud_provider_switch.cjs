@@ -3,7 +3,7 @@ const html=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/growbot-b
 const elements={mProvider:{value:'ollama-cloud'},mBase:{value:'https://ollama.com/v1'},mModel:{value:'test-brain'},mVisionModel:{value:'test-vision'},mKey:{value:'FAKE_TEST_ONLY'},mVisionRoute:{value:'local'},localVisionTools:{open:true},mModels:{textContent:''}};
 const p={'ollama-cloud':{base:'https://ollama.com/v1',needsKey:true},'tower-local':{tower:true,localOnly:true,needsKey:false},custom:{needsKey:true}};
 let saves=0,clears=0;
-const box={URL,DOMException,PROVIDERS:p,$:s=>elements[s.slice(1)],MIND:{vision:true},PERCEPTION:{},MODEL_TEST:null,MODEL_DISCOVERY:null,localVisionRoute:()=>elements.mVisionRoute.value,localVisionReady:()=>false,towerBaseLoad:()=>'http://192.168.50.2:11434/v1',populateModels:()=>clears++,prefsSave:()=>saves++,readLocalVisionStatus:()=>{},refreshProviderUI:()=>{}};
+const box={clearTimeout,secretTimer:null,window:{providerKeyOwner:"ollama-cloud"},NATIVE:null,openAiCredentialName:()=>"ollama_api",URL,DOMException,PROVIDERS:p,$:s=>elements[s.slice(1)],MIND:{vision:true},PERCEPTION:{},MODEL_TEST:null,MODEL_DISCOVERY:null,localVisionRoute:()=>elements.mVisionRoute.value,localVisionReady:()=>false,towerBaseLoad:()=>'http://192.168.50.2:11434/v1',populateModels:()=>clears++,prefsSave:()=>saves++,readLocalVisionStatus:()=>{},refreshProviderUI:()=>{}};
 vm.createContext(box);
 vm.runInContext(html.slice(html.indexOf('function isCloudBackedModel('),html.indexOf('/* One shared request budget')),box);
 vm.runInContext(html.slice(html.indexOf('function mindConfigured(){'),html.indexOf('function startMind(){')),box);

@@ -6,7 +6,7 @@ const stream=fs.readFileSync(path.join(root,'walk-stream.js'),'utf8');
 const start=walk.indexOf('async function checkNamedWalkPathAligned(');
 const end=walk.indexOf('  const facing=navigationCameraFacing()',start);
 assert(start>=0&&end>start);
-const moves=[],ctx={HEAD:{generation:7},headMove:async(pose,...flags)=>{
+const moves=[],ctx={S:{bodyProfile:'dog6'},HEAD:{generation:7},headMove:async(pose,...flags)=>{
   moves.push({pose:JSON.parse(JSON.stringify(pose)),flags});return 'Pico completed head movement';
 }};
 vm.createContext(ctx);vm.runInContext(walk.slice(start,end)+'return headGeneration;\n}',ctx);

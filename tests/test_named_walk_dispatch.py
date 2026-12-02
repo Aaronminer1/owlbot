@@ -39,9 +39,39 @@ class DispatchTests(NamedWalkTests):
         self.send(t="dog_cal",channel_action="walk_run",path_clear=True)
         a=self.send(t="dog_cal",channel_action="save",config=self.channels.channels[1])
         self.assertFalse(a["ok"]);self.assertTrue(self.gait.running)
+    def test_compact_progress_keeps_motion_state_without_calibration_payload(self):
+        full=self.send(t='dog_cal',channel_action='info')
+        compact=self.send(t='dog_cal',channel_action='info',compact=True)
+        self.assertTrue(compact['ok'])
+        self.assertNotIn('channels',compact['channel_state'])
+        self.assertNotIn('walk_plan',compact)
+        for key in ('active','queued','commanded','config_error','physical_feedback'):
+            self.assertEqual(compact['channel_state'][key],full['channel_state'][key])
+        self.assertEqual(compact['named_walk'],full['named_walk'])
+        self.assertEqual(compact['named_turn'],full['named_turn'])
+        self.assertLess(len(json.dumps(compact)),len(json.dumps(full))//2)
+        self.assertEqual(self.board.writes,[])
+        self.assertEqual(len(self.channels.channels),16)
     def test_stale_forward_fails_without_legacy_fallback(self):
         self.channels.channels[5]["enabled"]=False
         a=self.send(t="dog_cycle",f=1,y=0)
         self.assertFalse(a["ok"]);self.assertEqual(self.board.writes,[])
+
+    def test_inline_steering_dispatch_preserves_calibration_and_next_cycle_boundary(self):
+        import named_gait
+        named_gait.time.ticks_add=lambda a,b:a+b
+        c=self.channels.channels[7].copy();c['locked']=False;self.channels.configure(c)
+        c.update(name='Turn',enabled=True,calibrated=True,a_name='Closed',b_name='Open',a_us=1524,b_us=1103,center_us=1314)
+        self.channels.configure(c)
+        binding={k:c[k] for k in ('name','a_name','b_name','a_us','b_us','center_us')}
+        config=dict(channel=7,binding=binding,pattern='a',fraction=.12)
+        bad=self.send(t='dog_cal',channel_action='walk_run',path_clear=True,cycles=2,steering=dict(config,fraction=.5))
+        self.assertFalse(bad['ok']);self.assertFalse(self.gait.running);self.assertEqual(self.board.writes,[])
+        start=self.send(t='dog_cal',channel_action='walk_run',path_clear=True,cycles=2,steering=config)
+        self.assertTrue(start['ok']);self.assertEqual(start['named_walk']['steering_fraction'],.12)
+        preview=self.send(t='dog_cal',channel_action='walk_preview',run_id=self.gait.run_id,next_cycle=1,
+                          path_clear=True,capture_offset_ms=0,steering=dict(pattern='b',fraction=.08))
+        self.assertTrue(preview['ok']);self.assertEqual(self.gait.steering.pattern,'a')
+        self.assertEqual(self.gait.steering_preview,(1,dict(pattern='b',fraction=.08)))
 
 if __name__=="__main__":unittest.main()

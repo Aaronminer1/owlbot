@@ -83,8 +83,14 @@ async function runDriveTurn(direction,options={}){
   if(fraction!==1&&ack.named_turn.turn_fraction!==fraction){await channelCommand('turn_halt');throw Error('Pico did not confirm the small turn amount.');}
   const deadline=Date.now()+110000;
   while(Date.now()<deadline){
-    await new Promise(r=>setTimeout(r,250));guard();
-    const reply=await channelCommand('info');guard();
+    await new Promise(r=>setTimeout(r,62.5));guard();
+    // The lease acknowledgement already contains turn status. Avoid a second
+    // round trip on every poll; read servo endpoints only at completion.
+    let reply;
+    try{reply=await channelCommand('turn_keepalive',{run_id:runId});}
+    catch(e){if(e.message!=='no_matching_turn')throw e;guard();reply=await channelCommand('info',{compact:true});}
+    guard();
+    if(reply.named_turn?.running===false&&!reply.channel_state){reply=await channelCommand('info',{compact:true});guard();}
     const state=reply.named_turn;
     if(!state||state.run_id!==runId||state.error)throw Error(state?.error||'Turn state changed');
     if(!state.running){
@@ -92,14 +98,6 @@ async function runDriveTurn(direction,options={}){
       if(reply.channel_state.commanded?.[String(c.channel)]!==target.pulse_us)throw Error('Turn did not return to Closed');
       return 'Pico completed Turn '+pattern.toUpperCase()+': all feet down and plates commanded Closed. Please verify physical movement.';
     }
-    try{
-      await channelCommand('turn_keepalive',{run_id:runId});
-    }catch(e){
-      // The cycle can finish between info and keepalive. Re-read its final
-      // state on the next poll; never restart motion or assume completion.
-      if(e.message!=='no_matching_turn')throw e;
-    }
-    guard();
   }
   throw Error('Turn servo timed out.');
 }

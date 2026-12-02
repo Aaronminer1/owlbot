@@ -34,6 +34,23 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(self.channels.current[7],1515)
         self.assertTrue(all(self.channels.current[ch]==1550 for ch in (1,2,3,5)))
         self.assertEqual(before,json.dumps(self.plan));self.assertEqual(self.turn.status()['completed_cycles'],1)
+    def test_fast_walk_does_not_force_fast_turn(self):
+        with open('turn_settings.json','w') as f:json.dump({'speed_limit_us_s':600},f)
+        self.turn=NamedTurn(self.channels)
+        self.plan['speed_us_s']=1600
+        self.turn.start_turn(self.plan,7,self.binding)
+        self.assertEqual(self.turn.run_speed,600)
+        self.assertEqual(self.plan['speed_us_s'],1600)
+        self.tick(1000)
+        self.assertIsNone(self.turn.error)
+        self.assertEqual(self.turn.status()['completed_cycles'],1)
+        self.assertEqual(self.channels.current[7],1515)
+    def test_invalid_turn_settings_do_not_emit_pwm(self):
+        with open('turn_settings.json','w') as f:json.dump({'speed_limit_us_s':True},f)
+        self.turn=NamedTurn(self.channels)
+        with self.assertRaisesRegex(ValueError,'turn_settings_invalid'):
+            self.turn.start_turn(self.plan,7,self.binding)
+        self.assertEqual(self.board.writes,[])
     def test_opposite_swaps_diagonals_and_still_closes(self):
         self.turn.start_turn(self.plan,7,self.binding,'b')
         self.assertEqual([s['channel'] for s in self.turn.sequence],[1,3,7,1,3,5,2,7,5,2])

@@ -50,4 +50,4 @@ jobs:
       - name: Build and lint debug APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon clean assembleDebug lintDebug
+          ./gradlew --no-daemon clean testDebugUnitTest assembleDebug lintDebug

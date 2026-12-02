@@ -1,15 +1,15 @@
 # OwlBot
 
-OwlBot is an experimental Android “phone brain” for a small GrowBot-style robot. The phone provides the face, conversation, memory, camera, microphone, motion sensors, location-aware tools, optional local vision, and high-level decision making. A separately powered ESP32, Pico 2 W, or temporary laptop bridge drives the legs through compatible body-control hardware.
+OwlBot is an experimental Android “phone brain” for a small GrowBot-style robot. The phone provides the face, conversation, memory, camera, microphone, motion sensors, location-aware tools, provider-hosted vision, and high-level decision making. A separately powered ESP32, Pico 2 W, or temporary laptop bridge drives the legs through compatible body-control hardware.
 
 > [!CAUTION]
 > **Work in progress — experimentation only. OwlBot is not production software, not safety-certified, and not suitable for unattended operation.** It can move physical hardware, use cameras and microphones, query online services, and open applications on the phone. Expect bugs, incomplete behavior, model errors, network failures, and unexpected motion. Keep the robot supervised, supported during initial tests, and away from people, pets, stairs, ledges, water, traffic, and fragile objects.
 
 This repository is an independent community extension and is **not the official GrowBot project**.
 
-![The current OwlBot prototype assembled on the smaller XRobots dog body](docs/images/owlbot-prototype.jpg)
+![Earlier OwlBot prototype assembled on the smaller XRobots dog body](docs/images/owlbot-prototype.jpg)
 
-<p align="center"><em>The current OwlBot prototype: phone mount, experimental electronics, power hardware, and eight-servo body. Project-maintainer photograph.</em></p>
+<p align="center"><em>Earlier OwlBot prototype: phone mount, experimental electronics, power hardware, and eight-servo body. The current fixed-phone revision uses six servos. Project-maintainer photograph.</em></p>
 
 ## Project origins and attribution
 
@@ -23,7 +23,7 @@ OwlBot exists because of the original GrowBot project. Start there for the creat
 
 GrowBot code is available for noncommercial use, modification, and sharing under PolyForm Noncommercial 1.0.0. GrowBot hardware and documentation have separate CC BY-NC 4.0 terms. Commercial GrowBot licensing is available from its owners at `info@growbot.dev`. GrowBot names, artwork, designs, services, firmware, and trademarks belong to their respective owners.
 
-The mechanical body used for the current OwlBot prototype is based on the smaller **9 g servo variant** (`CAD/dog02_9g.stp`) designed by **James Bruton / XRobots** and released under the MIT License. The pictured OwlBot assembly has **eight servos** after the project's phone/gaze modifications; “six-servo” refers to James Bruton's original robot configuration and video title. The upstream project also contains a separate standard-servo `dog02_large.stp` body; that is not the body used by this prototype.
+The mechanical body used for the current OwlBot prototype is based on the smaller **9 g servo variant** (`CAD/dog02_9g.stp`) designed by **James Bruton / XRobots** and released under the MIT License. The pictured OwlBot assembly has **eight servos** after the project's phone/gaze modifications; the current OwlBot revision removes pan/tilt, fixes the phone on the back, and uses six servos. James Bruton's original configuration and video also use six servos. The upstream project also contains a separate standard-servo `dog02_large.stp` body; that is not the body used by this prototype.
 
 - [XRobots YouCanBuildDog repository](https://github.com/XRobots/YouCanBuildDog)
 - [The Six-Servo Robot Dog — it's open source!](https://www.youtube.com/watch?v=2eKb_2N0SBI&t=1s)
@@ -54,7 +54,7 @@ OpenAI and Codex are credited for development assistance only. OwlBot is an inde
 
 ## What OwlBot does
 
-The current source snapshot is Android app **7.54-community** (`versionCode 207`) with separately versioned **Pico firmware 7.16-sonar1**. This is a source release, not the private development APK. Private model runtimes/downloaders, weights, unofficial neural-voice transport and live-agent data remain excluded. **Latest: [September 29 update and validation limits](docs/UPDATE-7.54.md).** Reviewers: start with the [code review guide](docs/REVIEW-GUIDE.md) and [Pico controller guide](docs/PICO-CONTROLLER.md). Its major systems are:
+The current source snapshot is Android app **7.75-community** (`versionCode 228`) with separately versioned **Pico firmware 7.19-inline-steering2**. This is a source release, not the private development APK. Private model runtimes/downloaders, weights, unofficial neural-voice transport and live-agent data remain excluded. **Latest: [December 1 update and validation limits](docs/UPDATE-7.75.md).** Reviewers: start with the [code review guide](docs/REVIEW-GUIDE.md) and [Pico controller guide](docs/PICO-CONTROLLER.md). Its major systems are:
 
 - An animated, expressive face rendered in an embedded HTML/Canvas interface.
 - Forty-eight contextual cartoon expressions, scene-aware storytelling, music/humming faces, and optional seasonal costumes. Expression ownership and expiry keep ordinary motion from leaving the face stuck in surprise.
@@ -62,6 +62,9 @@ The current source snapshot is Android app **7.54-community** (`versionCode 207`
 - A priority-based contextual expression resolver covering protection, danger, listening, thinking, speaking, success, frustration, uncertainty, relief, affection, play, focus, boredom, and reasoned model appraisal. Automatic failure produces confusion/focus rather than invented anger; anger requires an explicit current model appraisal with a concrete reason.
 - Push-to-talk and optional continuous conversation with configurable OpenAI-compatible model endpoints. On Android 13 and newer, hands-free mode uses local voice-activity detection and Android's system speech recognizer without requiring a transcription API key. The recognizer stays warm between turns and automatically replays the same buffered utterance once after a transient Android recognizer disconnect, so the person should not need to repeat it. OwlBot pauses microphone capture while speaking instead of rejecting later speech by text similarity, allowing a person to repeat, quote, confirm, or correct OwlBot's words. Partial and segmented results plus timeout recovery prevent a silent recognizer from swallowing a sentence; older Android versions can use an optional user-configured transcription provider.
 - Ollama Cloud support using an API key supplied by the individual user.
+- OpenAI API-key or ChatGPT sign-in support, account-specific model discovery, and separate provider credentials.
+- Continuous camera-checked walking, inline steering, retained destinations across involuntary connection loss, and validated recovery.
+- Optional personal-agency reasoning, spontaneous discovery sharing, and phone-only goals during a feet-still hold.
 - Local Ollama support for setups that provide an accessible LAN endpoint.
 - Persistent local conversation memory, reinforced long-term memories, people notes, experiences, goals, tasks, lessons, inner-life state, and self-model state. Durable memories are deduplicated, reinforced, ranked for relevance and salience, and survive restarts.
 - A bundled, human-readable `SOUL.md` foundation plus versioned growth records for learned habits, convictions, affinities, proposals, and revisions.

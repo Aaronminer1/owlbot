@@ -1,21 +1,21 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const root=path.join(__dirname,'../app/src/main/assets'),source=fs.readFileSync(path.join(root,'walk-stream.js'),'utf8');
+const root=require('node:path').join(__dirname,'../app/src/main/assets'),source=fs.readFileSync(path.join(root,'walk-stream.js'),'utf8');
 const tick=()=>new Promise(setImmediate),error=(kind,msg=kind)=>Object.assign(Error(msg),{navigationKind:kind});
 function fixture(mode){
  let runs=0,checks=0,turns=0,pauses=0,resolvePause,resolveView,resolveTurn,rejectWalk,ready=true;const seen=[],reports=[],commands=[];
- const b={Date,Promise,AbortController,Number,Set,Math,setTimeout,clearTimeout,APP:{resting:false,settings:false},MIND:{on:false},NW:{running:false},HEAD:{generation:1},CHANNEL_SETUP:{generation:1},
+ const b={Date,Promise,AbortController,Number,Set,Math,setTimeout,clearTimeout,APP:{resting:false,settings:false},S:{manualDisconnect:false},MIND:{on:false},NW:{running:false},HEAD:{generation:1},CHANNEL_SETUP:{generation:1},
   bodyControllerReady:()=>ready,motorControlAvailable:()=>true,ensureMotorControlForAction:()=>({ok:true}),walkVisionClock:()=>1000,queueMicrotask,mindTick(){},
   runNamedForwardWalk:async opts=>{runs++;seen.push(opts);opts.sessionGuard();
    if(mode==='uncertain'&&runs<=2)throw error('uncertain');
    if(mode==='format')throw error('vision_format');
    if(mode==='unconfirmed')throw Object.assign(error('blocked'),{stopUnconfirmed:true});
-   if(mode!=='uncertain'&&runs<=(['detour','stale','none','late-view','late-turn'].includes(mode)?2:1))throw error('blocked');
-   if(mode==='stale'||mode==='none')throw error('blocked');
+   if(mode!=='uncertain'&&runs<=1)throw error('blocked');
+   if(['stale','none','stop','disconnect','off','sleep'].includes(mode))throw error('blocked');
    opts.onProgress({completed_cycles:1});
    if(opts.continuous===false){assert.equal(opts.cycles,1);return 'one cycle confirmed';}
    return new Promise((_,r)=>rejectWalk=r);
   },
-  checkNamedWalkPath:async(d,guard,signal,opts)=>{checks++;guard();assert(opts.detour);if(mode==='late-view')await new Promise(r=>resolveView=r);return {direction:mode==='none'?'none':'left',capturedAt:mode==='stale'?-3000:1000,headGeneration:1};},
+  checkNamedWalkPath:async(d,guard,signal,opts)=>{checks++;guard();assert(opts.detour);assert.equal(opts.target,'doorway');if(mode==='late-view')await new Promise(r=>resolveView=r);return {direction:['detour','stale','late-view','late-turn'].includes(mode)?'left':'none',capturedAt:mode==='stale'?-3000:1000,headGeneration:1};},
   runDriveTurn:async(d,opts)=>{opts.sessionGuard();opts.beforeStart();assert.equal(d,'left');assert.equal(opts.fraction,.08);turns++;if(mode==='late-turn')await new Promise(r=>resolveTurn=r);opts.sessionGuard();},
   channelCommand:async name=>{commands.push(name);if(name==='walk_halt')rejectWalk?.(Error('stop'));return {};}
  };vm.createContext(b);vm.runInContext(source,b);
@@ -30,14 +30,14 @@ function fixture(mode){
  for(const mode of ['clears','uncertain','detour']){
   const f=fixture(mode),start=f.start();await tick();const status=f.b.walkingStreamStatus();
   assert(status.active);assert.equal(status.id,start.id);assert.equal(status.target,'doorway');assert(status.goalRetained);assert.equal(status.physicalArrivalVerified,false);
-  if(mode==='detour'){assert.equal(f.counts().turns,1);assert.equal(f.seen[2].continuous,false);assert.equal(f.seen[2].courseCorrection,false);assert.equal(f.seen[3].continuous,true);assert.equal(status.completedCycles,2);}
+  if(mode==='detour'){assert.equal(f.counts().pauses,0,'first blockage immediately inspects a detour');assert.equal(f.counts().turns,1);assert.equal(f.seen[1].continuous,false);assert.equal(f.seen[1].courseCorrection,false);assert.equal(f.seen[2].continuous,true);assert.equal(status.completedCycles,2);}
   else assert.equal(f.counts().turns,0);
   assert.equal(f.reports.length,1,'one recovery notice per failure category, not every retry');
   await f.b.stopWalkingStream('The owner said Stop.');assert.equal(f.b.walkingStreamStatus().active,false);
  }
  for(const mode of ['stop','disconnect','off','sleep','none','stale']){
   const f=fixture(mode);f.start();await tick();const before=f.counts().runs;
-  if(mode==='disconnect')f.disconnect();
+  if(mode==='disconnect'){f.b.S.manualDisconnect=true;f.disconnect();}
   else if(mode==='off')f.b.motorControlAvailable=()=>false;
   else if(mode==='sleep')f.b.APP.resting=true;
   else f.b.cancelWalkingSession('Owner Stop');
@@ -49,9 +49,9 @@ function fixture(mode){
   assert.equal(f.counts().runs,mode==='format'?4:1);
  }
  for(const mode of ['late-view','late-turn']){
-  const f=fixture(mode);f.start();await tick();assert.equal(f.counts().runs,2);
+  const f=fixture(mode);f.start();await tick();assert.equal(f.counts().runs,1);
   const stopped=f.b.stopWalkingStream('The owner said Stop.');f.releaseView();f.releaseTurn();await stopped;await tick();
-  assert.equal(f.counts().runs,2,'late callback cannot restart forward travel');assert.equal(f.counts().turns,mode==='late-view'?0:1);
+  assert.equal(f.counts().runs,1,'late callback cannot restart forward travel');assert.equal(f.counts().turns,mode==='late-view'?0:1);
   assert.equal(f.b.walkingStreamStatus().failureKind,null,'Stop is not mislabeled as a camera fault');
   if(mode==='late-turn')assert(f.commands.includes('turn_halt'));
  }
@@ -62,6 +62,8 @@ function fixture(mode){
  for(const patch of [{floor_visible:false},{sweep_clear:false},{direction:'none'}])assert.equal(b.parseWalkDetour(JSON.stringify({...clear,...patch})).direction,'none');
  assert.throws(()=>b.parseWalkDetour('{bad'),e=>e.navigationKind==='vision_format');
  assert.throws(()=>b.parseWalkDetour(JSON.stringify({...clear,sweep_clear:'yes'})),e=>e.navigationKind==='vision_format');
+ assert(b.namedWalkDetourPrompt('doorway','around the box').includes('doorway'));
+ assert(b.namedWalkDetourPrompt('doorway','around the box').includes('around the box'));
  // Real timer wait is cancellable, including before a new frame is requested.
  const timers={Date,Promise,setTimeout,clearTimeout,AbortController,NW:{},MIND:{},APP:{}};vm.createContext(timers);vm.runInContext(source,timers);
  const controller=new AbortController(),waiting=timers.walkRecoveryPause(15000,()=>{},controller.signal);controller.abort();await assert.rejects(waiting,/cancelled/);
