@@ -266,20 +266,30 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
     headGeneration=HEAD.generation;
   }
   const facing=navigationCameraFacing()||walkCameraForDirection(direction);
-  if(!await enableCamera(facing))throw Error('I cannot proceed: the direction-facing camera is unavailable.');
+  if(!await enableCamera(facing))throw walkNavigationError(
+    typeof thermalModerate==='function'&&thermalModerate()?'camera_cooling':'camera_unavailable',
+    'I cannot proceed: the direction-facing camera is unavailable.');
   guard();
+  const captureGeneration=typeof cameraGeneration==='undefined'?null:cameraGeneration;
+  const cameraFailure=()=>walkNavigationError(typeof thermalModerate==='function'&&thermalModerate()?'camera_cooling':'camera_unavailable',
+    'The direction-facing camera is unavailable; capture must restart.');
+  const cameraGuard=()=>{
+    guard();
+    if(S.camOK===false||(captureGeneration!==null&&cameraGeneration!==captureGeneration))throw cameraFailure();
+  };
+  cameraGuard();
   if(S.cameraFacing!==facing)throw Error('The requested direction-facing camera did not open.');
-  const headView=await readWalkingHeadView(facing,options.headView);guard();
+  const headView=await readWalkingHeadView(facing,options.headView);cameraGuard();
   const video=$('#vid');
   const actualFacing=video.srcObject?.getVideoTracks()[0]?.getSettings().facingMode;
   if(actualFacing!==(facing==='front'?'user':'environment'))throw Error('The camera could not confirm that it faces the requested direction.');
   // Require an actual newly decoded frame, never a timeout fallback to a stale image.
   if(typeof video.requestVideoFrameCallback!=='function')throw Error('Fresh camera-frame confirmation is unavailable.');
   await new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);reject(Error('No fresh camera frame arrived; walking stopped.'));},1500);
+    const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);reject(walkNavigationError('camera_unavailable','No fresh camera frame arrived; walking stopped.'));},1500);
     const id=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
   });
-  guard();
+  cameraGuard();
   // Navigation must honor the selected route too. An installed local eye is
   // not evidence that it is faster than the selected provider.
   const route=walkingVisionRoute(),useLocal=walkingUsesLocalVision(route,route!=='cloud'&&localVisionReady());
@@ -288,7 +298,7 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
   // Queue before taking the image. Waiting for a provider budget must never
   // make an unexamined old frame appear current at dispatch.
   const rateReservation=!useLocal?await reserveModelRateSlot(fastNavigation?'navigation':'user',signal):null;
-  guard();
+  cameraGuard();
   const capturedAt=walkVisionClock();
   let img;
   if(useLocal){
@@ -297,12 +307,13 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
     const canvas=document.createElement('canvas');
     canvas.width=Math.min(320,video.videoWidth);
     canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
-    if(!canvas.width||!canvas.height)throw Error('No fresh camera dimensions; walking stopped.');
+    if(!canvas.width||!canvas.height)throw cameraFailure();
     canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
     img=canvas.toDataURL('image/jpeg',.8);
   }else img=await grabFrameDataUrl();
-  guard();
-  if(!img||S.cameraFacing!==facing)throw Error('A fresh direction-facing image could not be captured.');
+  cameraGuard();
+  if(!img)throw cameraFailure();
+  if(S.cameraFacing!==facing)throw Error('The camera direction changed during capture.');
   const movingCompact=Boolean(options.keepAligned);
   const target=String(options.target||'').trim();
   let prompt=useLocal?(target?namedWalkLocalClearancePrompt()+
@@ -337,10 +348,10 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
     if(!r.ok)throw Error('The path camera check failed (HTTP '+r.status+'); walking stopped.');
     const j=await r.json();report=j.choices?.[0]?.message?.content||'';finishReason=j.choices?.[0]?.finish_reason||null;
   }
-  guard();
+  cameraGuard();
   if(S.cameraFacing!==facing)throw Error('The camera direction changed during the check; walking stopped.');
   if(headGeneration!==null&&HEAD.generation!==headGeneration)throw Error('The head moved or stopped during the path check; a new aligned view is required.');
-  await readWalkingHeadView(facing,headView);guard();
+  await readWalkingHeadView(facing,headView);cameraGuard();
   NW.visionTelemetry={route:fastNavigation?'fast-openai-terra':useLocal?'phone-local':'configured-provider',latencyMs:Math.round(walkVisionClock()-capturedAt),whileMoving:movingCompact,at:Date.now(),finishReason,responseExcerpt:String(report).slice(0,240)};
   if(typeof flightRecord==='function')flightRecord('vision',{route:NW.visionTelemetry.route,latencyMs:NW.visionTelemetry.latencyMs,moving:movingCompact});
   if(finishReason==='length')throw Error('Path response was truncated by the vision provider; walking stopped. This is not an obstacle or wiring diagnosis.');

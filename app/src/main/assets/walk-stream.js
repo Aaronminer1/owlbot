@@ -27,7 +27,7 @@ function walkingControllerContract(info){
 }
 function walkingStreamStatus(s=WALK_STREAM.session){
   return s?{id:s.id,active:s.active,target:s.target,direction:s.direction,startedAt:s.startedAt,
-    completedCycles:s.completedCycles||0,outcome:s.outcome||'starting',phase:s.phase||'starting',corrections:s.corrections||0,correctionFraction:s.correctionFraction||0,corridor:s.corridor||'',failureKind:s.failureKind||null,recoveryAttempts:s.recoveryAttempts||0,connectionRecoveries:s.connectionRecoveries||0,connectionWaitMs:s.connectionWaitMs||0,goalRetained:Boolean(s.target||s.corridor||s.direction),...(s.requestedStopReason?{requestedStopReason:s.requestedStopReason,stopReasonIsObservation:false}:{}),physicalArrivalVerified:false}:
+    completedCycles:s.completedCycles||0,outcome:s.outcome||'starting',phase:s.phase||'starting',corrections:s.corrections||0,correctionFraction:s.correctionFraction||0,corridor:s.corridor||'',failureKind:s.failureKind||null,recoveryAttempts:s.recoveryAttempts||0,connectionRecoveries:s.connectionRecoveries||0,connectionWaitMs:s.connectionWaitMs||0,cameraRecoveries:s.cameraRecoveries||0,cameraWaitMs:s.cameraWaitMs||0,goalRetained:Boolean(s.target||s.corridor||s.direction),...(s.requestedStopReason?{requestedStopReason:s.requestedStopReason,stopReasonIsObservation:false}:{}),physicalArrivalVerified:false}:
     {active:false,physicalArrivalVerified:false};
 }
 function walkNavigationFailure(error){
@@ -35,9 +35,10 @@ function walkNavigationFailure(error){
   const reason=String(error?.message||error||'');let kind=error?.navigationKind;
   if(!kind){
     if(/response.*(?:truncated|not valid JSON|invalid structure)|path.*invalid classification|camera.*usable path assessment/i.test(reason))kind='vision_format';
+    else if(/direction-facing camera is unavailable|No fresh camera frame arrived/i.test(reason))kind='camera_unavailable';
     else if(/path camera check failed|vision.*timed out/i.test(reason))kind='vision_unavailable';
   }
-  return ['blocked','uncertain','heading_uncertain','vision_slow','vision_format','vision_unavailable'].includes(kind)?{kind,reason}:null;
+  return ['blocked','uncertain','heading_uncertain','vision_slow','vision_format','vision_unavailable','camera_unavailable','camera_cooling'].includes(kind)?{kind,reason}:null;
 }
 async function walkRecoveryPause(ms,guard,signal){
   const deadline=Date.now()+ms;
@@ -61,6 +62,9 @@ function cancelWalkingSession(reason='Owner Stop'){
 // Speech describes the request lifecycle, never raw controller/model payloads.
 function walkingStreamSpeech(status){
   if(status?.active&&status.phase==='waiting_for_connection')return 'I’m reconnecting to my leg controller and keeping the destination.';
+  if(status?.active&&status.phase==='waiting_for_camera')return status.failureKind==='camera_cooling'
+    ? 'My phone needs to cool. I’m keeping my destination and will check the path again when the camera is ready.'
+    : 'I’m reopening my camera and keeping my destination.';
   if(status?.accepted&&status.active)return 'Checking the path before I walk.';
   const reason=String(status?.outcome||status?.error||'');
   const progress=Number(status?.completedCycles)>0;
@@ -98,7 +102,7 @@ function startWalkingStream(args={}){
   const ownerGuard=(waiting=false)=>{
     if(!s.active||WALK_STREAM.session!==s)throw Error(s.stopReason||'Walking request cancelled.');
     if(APP.resting||APP.settings||(typeof S!=='undefined'&&S.manualDisconnect)||(typeof ownerBodyMotionProblem==='function'&&ownerBodyMotionProblem())||(typeof motorControlAvailable==='function'&&!motorControlAvailable()))throw Error('Walking interrupted by owner pause, rest or motor authority.');
-    if(!waiting&&Date.now()-s.startedAt-(s.connectionWaitMs||0)>seconds*1000)throw Error('Walking reassessment interval reached.');
+    if(!waiting&&Date.now()-s.startedAt-(s.connectionWaitMs||0)-(s.cameraWaitMs||0)>seconds*1000)throw Error('Walking reassessment interval reached.');
   };
   const guard=()=>{
     ownerGuard();
@@ -137,6 +141,45 @@ function startWalkingStream(args={}){
       }
     }finally{s.connectionWaitMs=(s.connectionWaitMs||0)+(Date.now()-waitingAt);s.recoveryAbort=null;}
   };
+  // Camera lifecycle recovery belongs to this session, not a new model turn.
+  // The gait has already halted before entering here. A reopened camera never
+  // grants movement: runNamedForwardWalk must obtain NEW clearance afterward.
+  let cameraRecoveryNotified=false;
+  const recoverCamera=async failure=>{
+    const waitingAt=Date.now();s.phase='waiting_for_camera';s.failureKind=failure.kind;
+    s.outcome='Keeping destination; waiting for the forward camera before a fresh path check.';
+    recordWalkingPhase(s);s.recoveryAbort=new AbortController();
+    let coolSince=null;
+    const check=()=>{
+      ownerGuard(true);
+      if(!bodyControllerReady()||(generation!==null&&CHANNEL_SETUP.generation!==generation))
+        throw Object.assign(Error('Walking controller connection changed.'),{walkingConnection:true});
+    };
+    try{
+      if(!cameraRecoveryNotified&&typeof args.onRecovery==='function'){
+        cameraRecoveryNotified=true;try{args.onRecovery(walkingStreamStatus(s));}catch(e){}
+      }
+      while(true){
+        check();
+        const warm=typeof thermalModerate==='function'&&thermalModerate();
+        if(warm){coolSince=null;s.failureKind='camera_cooling';}
+        else{
+          if(coolSince===null)coolSince=Date.now();
+          // Avoid repeatedly reopening the camera at a fluctuating heat level.
+          if(s.failureKind!=='camera_cooling'||Date.now()-coolSince>=5000){
+            s.recoveryAttempts++;
+            const facing=typeof navigationCameraFacing==='function'&&navigationCameraFacing()||walkCameraForDirection(direction);
+            const opened=await enableCamera(facing);check();
+            if(opened){
+              s.cameraRecoveries=(s.cameraRecoveries||0)+1;s.failureKind=null;
+              s.phase='rechecking';recordWalkingPhase(s);return;
+            }
+          }
+        }
+        await walkRecoveryPause(2000,check,s.recoveryAbort.signal);
+      }
+    }finally{s.cameraWaitMs=(s.cameraWaitMs||0)+Date.now()-waitingAt;s.recoveryAbort=null;}
+  };
   s.done=(async()=>{
     let completed=0,correctionsWithoutAdvance=0,lastCorrection='',sameHeadingCorrections=0;
     let recoveryStreak=0,visionFailures=0,detourTurns=0,detourStep=false,lastRecoveryProgress=0;
@@ -155,6 +198,10 @@ function startWalkingStream(args={}){
         if(failure){
           completed=Math.max(completed,s.completedCycles);
           if(completed>lastRecoveryProgress){recoveryStreak=0;detourTurns=0;lastRecoveryProgress=completed;}
+          if(['camera_unavailable','camera_cooling'].includes(failure.kind)){
+            await recoverCamera(failure);
+            recoveryStreak=0;visionFailures=0;continue;
+          }
           recoveryStreak++;s.recoveryAttempts++;s.failureKind=failure.kind;s.outcome=failure.reason;
           s.phase=failure.kind==='blocked'?'waiting_for_path':'waiting_for_vision';recordWalkingPhase(s);
           if(!notified.has(failure.kind)&&typeof args.onRecovery==='function'){
@@ -218,6 +265,16 @@ function startWalkingStream(args={}){
       }
       }catch(error){
         ownerGuard(true);
+        // Rechecks for stopped steering/detours also own this destination.
+        // Their camera errors arise outside the main gait catch above.
+        const cameraFailure=walkNavigationFailure(error);
+        if(cameraFailure&&['camera_cooling','camera_unavailable'].includes(cameraFailure.kind)){
+          completed=Math.max(completed,s.completedCycles);
+          try{
+            await recoverCamera(cameraFailure);
+            recoveryStreak=0;visionFailures=0;continue;
+          }catch(cameraError){error=cameraError;ownerGuard(true);}
+        }
         if(!walkingConnectionFailure(error)&&bodyControllerReady())throw error;
         completed=Math.max(completed,s.completedCycles);
         await recoverConnection();

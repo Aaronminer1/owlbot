@@ -4985,7 +4985,7 @@ function refreshSelfUI(){
 }
 function selfDiagnostic(){
   const affect=currentAffectSnapshot();
-  return {version:"7.77-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
+  return {version:"7.78-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
     recentIssues:SELF.issues.slice(-8),openIssues:SELF.issues.filter(x=>x.status!=="resolved").slice(-12),pending:SELF.pending,
     voice:{engine:VOICE.engine,name:VOICE.name,pitch:VOICE.pitch,rate:VOICE.rate,style:VOICE.style,
       identityLocked:true,failures:VOICE.edgeFails,busy:VOICE.busy,lastError:VOICE.lastError,
@@ -10983,7 +10983,7 @@ const TOOLS = [
   {type:'function',function:{name:'list_stories',description:'List available complete bedtime-story editions and content notes. This is a bounded library, not every classic.',parameters:{type:'object',properties:{}}}},
   {type:'function',function:{name:'read_story',description:'Read a complete child-to-child retelling aloud by default, with gentle character delivery. No long generated response needed. Ask list_stories for ids. Set historical true ONLY when original wording is requested. Resume preserves the exact saved edition; the place advances only after playback.',parameters:{type:'object',properties:{id:{type:'string'},resume:{type:'boolean'},historical:{type:'boolean',description:'Use the unchanged historical edition instead of the default child retelling.'}},required:['id']}}},
   {type:'function',function:{name:'pause_story',description:'Pause reading immediately and keep the current passage for a later requested resume.',parameters:{type:'object',properties:{}}}},
-  {type:'function',function:{name:'start_walking',description:'Begin sustained walking toward a goal at the saved pace (omit pace). This tool obtains fresh camera clearance before movement and checks during travel; a separate stationary camera scan is not required just to start. An authorized walking request does not need another permission question. Nearby people or furniture outside the actual travel corridor are not a reason to refuse. Accepted/active means the session is running, not completed travel; finish the conversational turn and let it continue. A controller dropout keeps the destination while reconnecting and resumes only after controller validation and a fresh camera check. Do not compete with that waiting session. Actual hazards, owner Stop or deadline halt. Verify arrival separately.',parameters:{type:'object',properties:{direction:{type:'string',enum:['forward','backward']},pace:{type:'string',enum:['creep','slow','fast','run']},target:{type:'string'},corridor:{type:'string',description:'Visible route boundaries, e.g. bins left, tape right; max 240 chars.'},max_seconds:{type:'number',minimum:10,maximum:600}},required:['direction']}}},
+  {type:'function',function:{name:'start_walking',description:'Begin sustained walking toward a goal at the saved pace (omit pace). This tool obtains fresh camera clearance before movement and checks during travel; a separate stationary camera scan is not required just to start. An authorized walking request does not need another permission question. Nearby people or furniture outside the actual travel corridor are not a reason to refuse. Accepted/active means the session is running, not completed travel; finish the conversational turn and let it continue. A controller dropout or temporary camera shutdown keeps the destination while the session recovers automatically. Camera cooling waits reopen the camera and obtain fresh clearance without another model turn. Do not call use_camera, stop_walking, or mark the goal blocked merely because this session is waiting for its camera or connection; report progress and let it recover. Controller reconnection also validates configuration before resuming. Actual hazards, owner Stop or deadline halt. Verify arrival separately.',parameters:{type:'object',properties:{direction:{type:'string',enum:['forward','backward']},pace:{type:'string',enum:['creep','slow','fast','run']},target:{type:'string'},corridor:{type:'string',description:'Visible route boundaries, e.g. bins left, tape right; max 240 chars.'},max_seconds:{type:'number',minimum:10,maximum:600}},required:['direction']}}},
   {type:'function',function:{name:'stop_walking',description:'Stop the ongoing walking session before changing course, inspecting nearby arrival, or answering a Stop request. Keeps the current feet-down pose where possible; emergency Stop remains separate.',parameters:{type:'object',properties:{reason:{type:'string'}}}}},
   {type:'function',function:{name:'estimate_travel',description:'Silent internal cycle estimate using measured gait/pace/floor calibration. Supply distance_ft or use_visual_range:true for the fresh central camera/sonar target. target_fraction supports full, half or one-third approach; stop_short_ft preserves a chosen stand-off. Does not move. Missing calibration returns unknown; never invent it or announce routine planning.',parameters:{type:'object',properties:{distance_ft:{type:'number',minimum:0,maximum:1000},use_visual_range:{type:'boolean'},target:{type:'string'},target_fraction:{type:'number',minimum:0,maximum:1},stop_short_ft:{type:'number',minimum:0,maximum:1000},pace:{type:'string',enum:['saved','creep','slow','fast','run']},direction:{type:'string',enum:['forward','backward']},surface:{type:'string'}}}}},
   {type:"function",function:{name:"list_servo_channels",description:"Read all 16 owner-configured Waveshare channels, their custom names/groups and named positions. Read this before using servo names; physical assignments are configurable, never infer a socket from a name.",parameters:{type:"object",properties:{}}}},
@@ -11405,7 +11405,7 @@ async function runTool(name, args, context={}){
     }catch(e){return JSON.stringify({ok:false,error:e.message});}
   }
   if(name==='estimate_travel'){try{return JSON.stringify(estimateTravel(args));}catch(e){return JSON.stringify({calibrated:false,error:e.message,motionSent:false});}}
-  if(name==='start_walking'){try{const result=startWalkingStream(args);if(context.signal&&WALK_STREAM.session)WALK_STREAM.session.mindOwned=true;return JSON.stringify(result);}catch(e){return JSON.stringify({accepted:false,error:e.message});}}
+  if(name==='start_walking'){try{const result=startWalkingStream({...args,onRecovery:reportDirectWalkingRecovery});if(context.signal&&WALK_STREAM.session)WALK_STREAM.session.mindOwned=true;return JSON.stringify(result);}catch(e){return JSON.stringify({accepted:false,error:e.message});}}
   if(name==='stop_walking')return JSON.stringify(await stopWalkingStream(args.reason));
   MIND.calls++;
   $("#sCalls").textContent = MIND.calls;
@@ -11967,6 +11967,7 @@ function reportDirectWalkingOutcome(status,userText){
 }
 function reportDirectWalkingRecovery(status){
   if(APP.resting||APP.settings)return;
+  if(status.phase==='waiting_for_camera'){say(walkingStreamSpeech(status));return;}
   const message=status.failureKind==='blocked'?'Checking whether that obstacle moved, or another path is clear.':
     status.failureKind==='uncertain'||status.failureKind==='heading_uncertain'?'That view is unclear. I am checking again.':
     'The camera answer was late or unusable. I am retrying.';
@@ -12700,6 +12701,9 @@ function refreshPerceptionUI(detail=""){
 }
 
 async function perceptionTick(){
+  // Navigation owns the camera throughout recovery and steering, not only
+  // while a gait is running. Ambient observation must not reopen or heat it.
+  if(typeof walkingStreamStatus==='function'&&walkingStreamStatus().active)return;
   if(identityEnrollmentActive())return;
   if(typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return;
   if(typeof NW!=='undefined'&&NW.running)return;

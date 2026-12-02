@@ -3,7 +3,7 @@
 (function(root){
 'use strict';
 const KEY='owlbot_flight_recorder_v1',LIMIT=600,RETENTION=3*86400000;
-const enums={motion:['walk','turn'],phase:['starting','walking','correcting','waiting_for_connection','waiting_for_path','waiting_for_vision','looking_for_route','rechecking','stopped'],
+const enums={motion:['walk','turn'],phase:['starting','walking','correcting','waiting_for_connection','waiting_for_camera','waiting_for_path','waiting_for_vision','looking_for_route','rechecking','stopped'],
  reason:['halted','completed','link_lost','manual_control_timed_out','walking_supervisor_timed_out','turn_control_timed_out','vision_check_timed_out','walk_timed_out','stale_cycle_preview','other'],
  route:['fast-openai-terra','phone-local','configured-provider'],origin:['owner','self','system'],status:['pending','inflight','handled','interrupted','cancelled','accepted','deferred','declined','progress','reported_complete','needs_review'],direction:['forward','backward','a','b','left','right']};
 const numbers=new Set(['run','cycle','step','latencyMs','ageMs','waitMs','remainingMs','refreshDelayMs','uptimeMs','recovery','fraction','count','durationMs','ackMs','resetCause','rssiDbm','freeMemoryBytes']);
