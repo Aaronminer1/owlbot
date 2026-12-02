@@ -7,7 +7,7 @@ then follow the shared state and native boundaries below.
 
 ## Read in this order
 
-For this release, read [UPDATE-7.75.md](UPDATE-7.75.md) first. In addition to the
+For this release, read [UPDATE-7.76.md](UPDATE-7.76.md) first. In addition to the
 navigation files below, review `exploration-momentum.js` (follow-through, not
 permission), `owner-motion-request.js` (explicit feet hold), and the tool-loop
 cancellation checks before/after asynchronous calls.

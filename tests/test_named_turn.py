@@ -103,6 +103,17 @@ class TurnTests(unittest.TestCase):
     def test_stop_never_restarts(self):
         self.turn.start_turn(self.plan,7,self.binding);self.tick(10);self.turn.cancel()
         count=len(self.board.writes);self.tick(500);self.assertEqual(count,len(self.board.writes))
+    def test_expired_turn_keepalive_holds_and_cannot_revive(self):
+        self.turn.start_turn(self.plan,7,self.binding);self.tick(20)
+        before=dict(self.channels.current);releases=list(self.board.releases)
+        self.now+=3100
+        with self.assertRaisesRegex(ValueError,'turn_control_timed_out'):self.turn.keepalive(self.turn.run_id)
+        self.assertFalse(self.turn.running)
+        self.assertTrue(self.turn.status()['holding_after_fault'])
+        self.assertEqual(self.channels.current,before)
+        self.assertEqual(self.board.releases,releases)
+        with self.assertRaisesRegex(ValueError,'no_matching_turn'):self.turn.keepalive(self.turn.run_id)
+
     def test_lost_phone_stops_cycle(self):
         self.turn.start_turn(self.plan,7,self.binding);self.tick(160,heartbeat=False)
         self.assertFalse(self.turn.running);self.assertEqual(self.turn.error,'turn_control_timed_out')

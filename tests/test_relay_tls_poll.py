@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import unittest
+from types import SimpleNamespace
 
 class TLSReceiveTests(unittest.TestCase):
     def test_poll_registers_tls_stream(self):
@@ -17,7 +18,7 @@ class TLSReceiveTests(unittest.TestCase):
             POLLIN=1
             @staticmethod
             def poll():return Poll()
-        env={'select':Select,'LINK_DIAG':{'connections':0}}
+        env={'time':SimpleNamespace(ticks_ms=lambda:0),'select':Select,'LINK_DIAG':{'connections':0}}
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'serve','exec'),env)
         with self.assertRaises(Captured):env['serve'](tls,raw)
 

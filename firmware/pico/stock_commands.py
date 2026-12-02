@@ -153,13 +153,13 @@ class StockCommands:
         self.window_ms = 8000 if op == 8 else 10000 if op in (3, 4) else 4800
         return self.status()
 
-    def cancel(self):
+    def cancel(self, release=True):
         active, self.active = self.active, None
         if active == 'take a bow':
             self.bow.cancel()
             self.error = self.bow.error
         elif active and active.startswith('turn'):
-            self.turn.cancel()
+            self.turn.cancel(release=release)
         elif active:
             self.head.stop()
 

@@ -349,7 +349,7 @@ def _controller_diagnostics():
     result = {
         "host": "Pico 2 W",
         "board": "Waveshare Pico Servo Driver",
-        "firmware": "owlbot-pico-7.19-inline-steering2",
+        "firmware": "owlbot-pico-7.20-supervision-hold",
         "servo_channels": 16,
         "protocol": 2,
         "uptime_ms": time.ticks_diff(time.ticks_ms(), BOOT_MS),
@@ -375,11 +375,17 @@ def link_fault(reason):
     # Keep the ORIGINAL fault even if subsequent TCP retries fail differently.
     # Bounded RAM only; no flash writes, identities, commands or camera data.
     faults = LINK_DIAG["faults"]
+    session_started = LINK_DIAG.get("session_started")
+    if session_started is not None and time.ticks_diff(time.ticks_ms(), session_started) > 30000:
+        # A healthy session ended the previous outage. Pin THIS outage's first
+        # cause before later reconnect failures can displace it.
+        faults[:] = []
+    LINK_DIAG["session_started"] = None
     faults.append(dict(at_ms=time.ticks_diff(time.ticks_ms(), BOOT_MS),
         stage=LINK_DIAG["stage"], io=LINK_DIAG["io"],
         error=LINK_DIAG["last_error"]))
     if len(faults) > 4:
-        del faults[0]
+        del faults[1]
 
 
 def radio_reset_required(fails):
@@ -754,6 +760,7 @@ def _handle(s, pl):
     return None
 
 def serve(s, raw):
+    LINK_DIAG["session_started"] = time.ticks_ms()
     global _wdt
     LINK_DIAG["stage"] = "serving"
     LINK_DIAG["connections"] += 1
@@ -891,13 +898,19 @@ def main():
             except Exception:
                 pass
         try:
-            stock_commands.cancel()
+            # Retain named-motion PWM through every reconnect attempt. An
+            # explicit stop/release still clears ownership and this hold.
+            named_hold = channels.owning and (named_walk.running or named_turn.running or channels.hold_reason)
+            stock_commands.cancel(release=not named_hold)
             pico_head.stop()  # lost link freezes the head at its last output
             stock_fanout.stop()
-            named_turn.cancel()
-            named_walk.cancel()
-            if channels.owning:channels.stop()
-            if dog._enabled:
+            named_turn.cancel(release=not named_hold)
+            named_walk.cancel(release=not named_hold)
+            if named_hold:
+                channels.hold(channels.hold_reason or 'link_lost')
+            elif channels.owning:
+                channels.stop()
+            if dog._enabled and not named_hold:
                 dog.stop(hold=True)                     # offline = stable stance, not a collapse
         except Exception:
             pass

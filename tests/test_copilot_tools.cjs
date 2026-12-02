@@ -16,7 +16,7 @@ for(const query of ['You are a waffle-headed goofball. Your move.', 'Your turn, 
  for(const name of ['move','use_camera','start_walking'])assert(!names.includes(name),query+' loaded '+name);
  assert(names.includes('look_at'),'canonical head capability remains discoverable');
 }
-for(const query of ['Your move; now walk forward.', 'Turn left', 'Explore the room', 'Look at the box'])
+for(const query of ['Your move; now walk forward.', 'Turn left', 'Explore the room', 'Look at the box', 'Can you go to the kitchen?', 'Come here', 'Follow me', 'Go check out that box', 'Head over to the couch', 'Approach the car'])
  assert(box.executiveTools(query,false).some(t=>t.function.name==='move'),query);
 box.MIND.autonomyTurn=true;
 assert(box.executiveTools('',false).some(t=>t.function.name==='start_walking'));

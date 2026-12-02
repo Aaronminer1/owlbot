@@ -54,7 +54,7 @@ OpenAI and Codex are credited for development assistance only. OwlBot is an inde
 
 ## What OwlBot does
 
-The current source snapshot is Android app **7.75-community** (`versionCode 228`) with separately versioned **Pico firmware 7.19-inline-steering2**. This is a source release, not the private development APK. Private model runtimes/downloaders, weights, unofficial neural-voice transport and live-agent data remain excluded. **Latest: [December 1 update and validation limits](docs/UPDATE-7.75.md).** Reviewers: start with the [code review guide](docs/REVIEW-GUIDE.md) and [Pico controller guide](docs/PICO-CONTROLLER.md). Its major systems are:
+The current source snapshot is Android app **7.76-community** (`versionCode 229`) with separately versioned **Pico firmware 7.20-supervision-hold**. This is a source release, not the private development APK. Private model runtimes/downloaders, weights, unofficial neural-voice transport and live-agent data remain excluded. **Latest: [December 1 audit fixes and validation limits](docs/UPDATE-7.76.md).** Reviewers: start with the [code review guide](docs/REVIEW-GUIDE.md) and [Pico controller guide](docs/PICO-CONTROLLER.md). Its major systems are:
 
 - An animated, expressive face rendered in an embedded HTML/Canvas interface.
 - Forty-eight contextual cartoon expressions, scene-aware storytelling, music/humming faces, and optional seasonal costumes. Expression ownership and expiry keep ordinary motion from leaving the face stuck in surprise.

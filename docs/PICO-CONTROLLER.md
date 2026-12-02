@@ -1,9 +1,9 @@
 # Pico 7.14: review and field evidence
 
 **Historical baseline:** this page records the 7.14 publication tests, not the
-current head-speed cap. Current source is **7.19-inline-steering2** with a paced 400
+current head-speed cap. Current source is **7.20-supervision-hold** with a paced 400
 microseconds/second head cap. See [current commissioning notes](../firmware/pico/README.md)
-and [7.75 update](UPDATE-7.75.md) for the newer modules and validation boundaries.
+and [7.76 audit update](UPDATE-7.76.md) for the newer modules and validation boundaries.
 
 This source release newly includes [the Pico firmware](../firmware/pico/README.md).
 Earlier release notes saying firmware was excluded describe those earlier trees.

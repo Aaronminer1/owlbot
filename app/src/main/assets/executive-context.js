@@ -16,7 +16,7 @@ function executiveTools(query,conversation=false){
   if(typeof OwlSpatial!=='undefined'&&OwlSpatial.targetQuestion(q))names.add('read_distance');
   const pursuing=!conversation&&typeof explorationWorkPending==='function'&&explorationWorkPending();
   const embodied=pursuing||MIND.autonomyTurn||MIND.perceptionTurn||
-    /\b(?:walk(?:ing|s|ed)?|mov(?:e|es|ed|ing)|turn(?:ing|s|ed)?|driv(?:e|es|ing)|direction|body|camera|look|see|watch|path|route|floor|obstacle|wall|door|stairs?|ledge|drop|explor\w*|around|ahead|behind|left|right|forward|backward)\b/i.test(q);
+    /\b(?:walk(?:ing|s|ed)?|mov(?:e|es|ed|ing)|turn(?:ing|s|ed)?|driv(?:e|es|ing)|go|come|follow|head over|approach|direction|body|camera|look|see|watch|path|route|floor|obstacle|wall|door|stairs?|ledge|drop|explor\w*|around|ahead|behind|left|right|forward|backward)\b/i.test(q);
   if(embodied)['use_camera','look_at','move','start_walking','stop_walking','stop','read_sensors','read_distance','estimate_travel'].forEach(n=>names.add(n));
   if(/\b(?:sensors?|brightness|tilt|balance|shaking|carried|battery|temperature|compass|pressure|proximity)\b/i.test(q))names.add('read_sensors');
   if(pursuing||MIND.autonomyTurn||MIND.perceptionTurn||/\b(?:explor\w*|curious|goal|mission|on your own)\b/i.test(q)){

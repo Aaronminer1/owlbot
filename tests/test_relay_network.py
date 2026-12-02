@@ -45,7 +45,23 @@ class RelayNetworkTests(unittest.TestCase):
         self.assertEqual(diag['last_error_io'],'connect')
         for i in range(7):env['link_fault']('x'*200)
         self.assertEqual(len(diag['faults']),4)
-        self.assertTrue(all(len(f['error'])==120 for f in diag['faults']))
+        self.assertEqual(diag['faults'][0]['io'],'first_byte_read')
+        self.assertEqual(diag['faults'][0]['error'],'read timeout')
+        self.assertTrue(all(len(f['error'])==120 for f in diag['faults'][1:]))
+
+    def test_new_healthy_session_replaces_old_outage_pin(self):
+        env=environment();diag=env['LINK_DIAG']
+        env['link_fault']('old outage')
+        diag['session_started']=0
+        env['time'].ticks_ms=lambda:31000
+        env['link_fault']('new outage original')
+        for i in range(8):env['link_fault']('retry %d'%i)
+        self.assertEqual(diag['faults'][0]['error'],'new outage original')
+        self.assertEqual(len(diag['faults']),4)
+        # A short failed reconnection is still part of this outage.
+        diag['session_started']=30000
+        env['link_fault']('short session fault')
+        self.assertEqual(diag['faults'][0]['error'],'new outage original')
 
     def test_receive_deadline_requests_radio_recovery_without_three_retries(self):
         env=environment()

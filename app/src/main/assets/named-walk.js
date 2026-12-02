@@ -131,14 +131,14 @@ async function freshInitialWalkingView(direction,guard,signal,guidance){
 async function pollNamedWalkingRun(runId,continuous,guard){
   try{return (await channelCommand(continuous?'walk_keepalive':'info',continuous?{run_id:runId}:{compact:true})).named_walk;}
   catch(error){
-    if(!continuous||!/no_matching_continuous_walk/.test(String(error.message||error)))throw error;
+    if(!continuous||!/no_matching_continuous_walk|manual_control_timed_out|walking_supervisor_timed_out/.test(String(error.message||error)))throw error;
     // A stopped run rejects keepalive. Read its actual terminal cause instead
     // of telling the mind its walking tool disappeared. Never restart here.
     guard();const state=(await channelCommand('info')).named_walk;guard();
     if(!state||state.run_id!==runId||state.running)throw error;
     if(state.error==='vision_check_timed_out')throw walkNavigationError('vision_unavailable',
       'Camera checks did not deliver fresh clearance before the Pico vision wait expired; body connection and walking tool are still present.');
-    if(state.error)throw Error('Pico stopped this walk: '+state.error);
+    if(state.error)throw Object.assign(Error('Pico stopped this walk: '+state.error),{walkingConnection:state.holding_after_fault===true&&/^(manual_control_timed_out|walking_supervisor_timed_out)$/.test(state.error)});
     throw Error('The Pico stopped this walk; no automatic replay was sent.');
   }
 }
@@ -479,7 +479,7 @@ async function runNamedForwardWalk(options={}){
   if(info.named_walk.protocol!==2)throw Error('Update the Pico before using camera-gated walking.');
   if(pace!=null&&(!info.named_walk.pace_control||info.named_walk.pace_speeds?.[pace]!==paceSpeeds[pace]))throw Error('Update the Pico before selecting walking paces. No movement started.');
   NW.running=true;NW.direction=direction;NW.cameraFacing=null;NW.abort=new AbortController();
-  let runId=null,completedCycles=0,targetCycles=bench?1:requestedCycles,preview=null;
+  let runId=null,completedCycles=0,targetCycles=bench?1:requestedCycles,preview=null,stopLease=null;
   const movingVision=!bench&&Boolean(info.named_walk.moving_vision);
   try{
     do{
@@ -497,6 +497,8 @@ async function runNamedForwardWalk(options={}){
     if(pace!=null&&ack.named_walk?.speed_us_s!==paceSpeeds[pace])throw Error('Pico did not confirm the requested walking pace.');
     if(!runId)throw Error('Pico did not provide a walk run ID.');
     if(continuous&&!ack.named_walk.continuous)throw Error('Pico did not confirm continuous walking.');
+    guard();
+    if(continuous)stopLease=startNamedMotionLease('walk',runId,guard,NW.abort.signal);
     const cycles=ack.named_walk.cycles??1;
     let latestRunState={...ack.named_walk,running:ack.named_walk.running??true,completed_cycles:ack.named_walk.completed_cycles??0};
     if(targetCycles==null)targetCycles=cycles;
@@ -548,7 +550,7 @@ async function runNamedForwardWalk(options={}){
       latestRunState=state;
       if(options.onProgress)options.onProgress(state);
       $('#namedWalkStatus').textContent='Walk '+direction+' · '+(completedCycles+(state.completed_cycles??0))+(continuous?' cycles complete · continuing.':'/'+targetCycles+' requested cycles complete.');
-      if(state.error)throw Error(state.error);
+      if(state.error)throw Object.assign(Error(state.error),{walkingConnection:state.holding_after_fault===true&&/^(manual_control_timed_out|walking_supervisor_timed_out)$/.test(state.error)});
       if(preview&&state.running&&!state.waiting_for_vision){
         preview.request(state.completed_cycles+1);
       }
@@ -595,7 +597,8 @@ async function runNamedForwardWalk(options={}){
         completedCycles+=state.completed_cycles;batchCompleted=true;break;
       }
     }
-    if(!batchCompleted){await channelCommand('stop');throw Error('Walk timed out and was stopped.');}
+    // The common failure handler sends walk_halt, retaining the current outputs.
+    if(!batchCompleted)throw Error('Walk timed out and was stopped.');
     preview?.close();preview=null;guard();
     }while(completedCycles<targetCycles);
     const result=supervised||manual
@@ -603,12 +606,13 @@ async function runNamedForwardWalk(options={}){
       : 'The controller reports '+completedCycles+' completed '+direction+' walk cycle(s) and the commanded feet-down stop; physical travel and posture are not measured by this result.'+(bench?' This was a supported bench test without camera checks.':'');
     $('#namedWalkStatus').textContent=result;return result;
   }catch(e){
+    stopLease?.();
     if(runId&&generation===CHANNEL_SETUP.generation&&bodyControllerReady()){
       try{await channelCommand('walk_halt');}catch(stopError){e.stopUnconfirmed=true;}
     }
     $('#namedWalkStatus').textContent=e.message;
     throw e;
-  }finally{preview?.close();NW.abort?.abort();NW.abort=null;NW.running=false;NW.direction=null;NW.cameraFacing=null;}
+  }finally{stopLease?.();preview?.close();NW.abort?.abort();NW.abort=null;NW.running=false;NW.direction=null;NW.cameraFacing=null;}
 }
 $('#btnNamedWalkSave').onclick=saveNamedForwardWalk;
 // Session-only: a restart never silently restores an unattended test bypass.

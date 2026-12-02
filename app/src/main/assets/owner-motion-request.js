@@ -5,7 +5,13 @@ const OWNER_MOTION_KEY='owlbot_owner_feet_hold_v1';
 const OWNER_MOTION={feetStill:false,changedAt:0};
 let ownerMotionLastText='',ownerMotionLastAt=0;
 try{const saved=JSON.parse(localStorage.getItem(OWNER_MOTION_KEY)||'null');if(saved?.feetStill===true){OWNER_MOTION.feetStill=true;OWNER_MOTION.changedAt=Number(saved.changedAt)||0;}}catch(e){}
+function ownerMotionStopRequest(text){
+  // Match a direct instruction, never quoted speech or discussion of stopping.
+  const t=String(text||'').trim().replace(/^(?:andrew|aspen|owlbot)[, ]+/i,'').replace(/^please\s+/i,'');
+  return /^(?:stop(?:\s+(?:walking|moving|turning))?|halt|freeze|don't move|do not move|hold still|stay still|sit still|stay put|stay there|wait here)(?:\s+(?:right\s+)?now)?(?:,?\s+please)?[.!]*$/i.test(t.replace(/’/g,"'"));
+}
 function ownerMotionDirective(text){
+  if(ownerMotionStopRequest(text))return 'hold';
   // Reported speech and questions ABOUT instructions are not instructions.
   const plain=String(text||'').replace(/[“"][^”"]*[”"]/g,' ').replace(/[’]/g,"'");
   const clauses=plain.split(/(?:[.!?;\n]+|\bthen\b)/i).map(s=>s.trim().replace(/^(?:andrew|aspen|owlbot)[, ]+/i,'').replace(/^please\s+/i,''));
@@ -27,7 +33,15 @@ function ownerMotionToolProblem(name,args={}){
   if(name==='move_named_servos'&&typeof headNamedTarget==='function'&&headNamedTarget(args.subject,args.position))return '';
   return ownerBodyMotionProblem();
 }
+function bareStopBelongsToMedia(text){
+  const t=String(text||'').trim().replace(/^(?:andrew|aspen|owlbot)[, ]+/i,'').replace(/^please\s+/i,'');
+  if(!/^stop(?: now)?[.!]*$/i.test(t))return false;
+  const moving=(typeof S!=='undefined'&&S.running)||(typeof NW!=='undefined'&&NW.running)||(typeof WALK_STREAM!=='undefined'&&WALK_STREAM.session?.active)||
+    (typeof DRIVE_ROBOT!=='undefined'&&DRIVE_ROBOT.busy)||(typeof CHANNEL_SETUP!=='undefined'&&(CHANNEL_SETUP.busy||CHANNEL_SETUP.live));
+  return !moving&&((typeof musicOwnsResources==='function'&&musicOwnsResources())||(typeof storyOwnsResources==='function'&&storyOwnsResources()));
+}
 function acceptOwnerMotionRequest(text){
+  if(bareStopBelongsToMedia(text))return false;
   const directive=ownerMotionDirective(text);if(!directive)return false;
   if(String(text)===ownerMotionLastText&&Date.now()-ownerMotionLastAt<250)return false;
   ownerMotionLastText=String(text);ownerMotionLastAt=Date.now();
@@ -36,6 +50,8 @@ function acceptOwnerMotionRequest(text){
   try{localStorage.setItem(OWNER_MOTION_KEY,JSON.stringify(OWNER_MOTION));}catch(e){}
   if(typeof refreshMotionButton==='function')refreshMotionButton();
   if(held){
+    // A halt must not wait behind a pending ACK and then replay queued motion.
+    if(typeof invalidateBodyCommandQueue==='function')invalidateBodyCommandQueue('Owner requested feet still');
     // Discard deferred leg commands, not the person's conversation queue.
     if(typeof MIND!=='undefined')MIND.directBodyQueue=[];
     const walking=typeof WALK_STREAM!=='undefined'&&WALK_STREAM.session?.active;
