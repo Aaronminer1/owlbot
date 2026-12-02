@@ -11,7 +11,7 @@ function executiveTools(query,conversation=false){
   if(MIND.perceptionTurn&&typeof AUTONOMY!=='undefined'&&!AUTONOMY.enabled)return [conversationReplyTool()];
   // Keep the real head primitive available even on short follow-ups such as
   // "try it". Availability is not permission: headMove still owns all guards.
-  const names=new Set(['recall','remember','inspect_capabilities','load_tools','look_at','stop']);
+  const names=new Set(['recall','remember','inspect_capabilities','load_tools','look_at','stop','record_intention','inspect_intentions']);
   const q=typeof movementIntentText==='function'?movementIntentText(query):String(query||'');
   if(typeof OwlSpatial!=='undefined'&&OwlSpatial.targetQuestion(q))names.add('read_distance');
   const pursuing=!conversation&&typeof explorationWorkPending==='function'&&explorationWorkPending();

@@ -19,7 +19,7 @@ const options={keepAligned:true,headGeneration:7,target:'doorway mat',corridor:'
  calls=[];replies=['CENTER','CLEAR'];result=await b.checkNamedWalkPathAligned('forward',()=>{},null,options);assert.equal(result.steering,undefined);
  calls=[];replies=['RIGHT','CLEAR'];let guarded=0;await assert.rejects(b.checkNamedWalkPathAligned('forward',()=>{if(calls.length===1&&++guarded>=1)throw Error('Owner Stop');},null,options),/Owner Stop/);assert.equal(calls.length,1);
  route='cloud';calls=[];replies=[JSON.stringify({path:'clear',floor_visible:true,evidence:'Nearby floor is visibly clear',route_location:'center',target_near:false})];
- b.PROVIDERS={configured:{}};b.mindHeaders=()=>({});b.grabFrameDataUrl=async()=> 'cloud-frame-'+(++frame);
+ b.PROVIDERS={configured:{}};b.reserveModelRateSlot=async()=>({testReservation:true});b.mindHeaders=()=>({});b.grabFrameDataUrl=async()=> 'cloud-frame-'+(++frame);
  b.mindFetch=async(url,opts)=>{calls.push({image:'cloud',prompt:JSON.parse(opts.body).messages[0].content[0].text});return {ok:true,json:async()=>({choices:[{message:{content:replies.shift()},finish_reason:'stop'}]})};};
  b.localVisionInfer=()=>assert.fail('Cloud-selected navigation must not silently use local inference');
  result=await b.checkNamedWalkPathAligned('forward',()=>{},null,options);assert.equal(result.path,'clear');assert.equal(calls.length,1,'Provider course and clearance use one shared fresh frame');

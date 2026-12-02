@@ -46,7 +46,7 @@ function setSelfImprovementEnabled(enabled){
     for(const [id,controller] of BACKGROUND.running){
       if(isSelfImprovementWork(BACKGROUND.jobs.find(j=>j.id===id)))controller.abort();
     }
-    if(isSelfImprovementWork(MIND.pendingAgentEvent))MIND.pendingAgentEvent=null;
+    cancelAgentEvents('Self-improvement disabled',event=>isSelfImprovementWork(event.text));
     if(MIND.busy&&!MIND.activeUserTurn&&(MIND.activeImprovementTurn||isSelfImprovementWork(AUTONOMY.mission)||TASKS.items.some(t=>t.status==='active'&&isSelfImprovementWork(t))))MIND.abort?.abort();
   }
   reconcileImprovementWork();renderSelfImprovement();

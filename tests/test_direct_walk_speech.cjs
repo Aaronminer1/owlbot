@@ -12,7 +12,7 @@ function fixture(){
     say:text=>spoken.push(text),rememberConversation:(user,reply)=>conversations.push({user,reply}),
     MEM:{conversations:[]},mindLog:text=>logs.push(text),caption:()=>{},goalEvent:()=>{},innerSave:()=>{},
     queueMicrotask,mindTick:()=>{},setTimeout,clearTimeout,now:Date.now};
-  vm.createContext(box);vm.runInContext(stream,box);
+  require('./helpers/intentions.cjs')(box);vm.createContext(box);vm.runInContext(stream,box);
   vm.runInContext(html.slice(html.indexOf('function quietPhysicalRequest('),html.indexOf('function groundedSpokenReply(')),box);
   vm.runInContext(html.slice(html.indexOf('function reportDirectWalkingOutcome('),html.indexOf('window.owlDirectBodyIntent=')),box);
   return {box,spoken,conversations,logs,fail:reason=>reject(Error(reason)),progress:n=>options.onProgress({completed_cycles:n}),starts:()=>starts};
@@ -38,7 +38,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
   assert.match(d.spoken[0],/controller is not responding/);assert.doesNotMatch(d.spoken[0],/privateDiagnostic|[{}]/);
   const moved=fixture();moved.box.MIND.on=true;moved.box.handleDirectBodyIntent('walk forward');await flush();moved.progress(2);
   moved.fail('Pico connection lost');await flush();assert.match(moved.spoken.at(-1),/^Walking stopped.*lost contact/);
-  assert.match(moved.box.MIND.pendingAgentEvent,/already received/);
+  assert.match(moved.box.pendingAgentEvent()?.text,/already received/);
   const sleeping=fixture();sleeping.box.handleDirectBodyIntent('walk forward');await flush();sleeping.box.APP.resting=true;
   sleeping.fail('rest interrupted walking');await flush();assert.equal(sleeping.spoken.length,0,'startup and late speech while resting remain silent');
   const c=fixture();c.box.startWalkingStream({onOutcome:()=>{throw Error('notification error');}});c.fail('camera failed');await flush();

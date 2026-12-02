@@ -1352,6 +1352,18 @@ directions, no lists. Use your tools to act rather than describing action.</text
   </div>
 
   <div class="card">
+    <h2>Runtime history</h2>
+    <p class="note">Diagnostics keep up to 600 timing and controller records for three days on this phone. They exclude pictures, speech, destinations, prompts and keys. Preview them before copying. Nothing is uploaded by these controls.</p>
+    <div class="row"><button id="btnHistoryRefresh">Refresh history</button><button id="btnDiagnosticPreview">Preview diagnostics</button><button id="btnDiagnosticCopy">Copy preview</button><button id="btnDiagnosticClear">Clear diagnostics</button></div>
+    <p id="runtimeHistoryStatus" class="note" role="status"></p>
+    <textarea id="diagnosticPreview" data-transient="true" aria-label="Diagnostic export preview" readonly hidden style="min-height:160px"></textarea>
+    <details><summary>Intentions and event history</summary>
+      <p class="note">This separate local record contains personal text. Selected context is sent to your chosen mind provider. Reported completion is not independent verification. Deferred intentions are remembered context, not a second action scheduler.</p>
+      <pre id="intentionHistory" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto"></pre>
+    </details>
+  </div>
+
+  <div class="card">
     <h2>Face recognition</h2>
     <div class="log" id="faceOut">No face profiles enrolled yet.</div>
     <div class="row" style="margin-top:9px">
@@ -1391,6 +1403,8 @@ directions, no lists. Use your tools to act rather than describing action.</text
 
 <video id="vid" playsinline muted></video>
 
+<script src="flight-recorder.js"></script>
+<script src="intentions.js"></script>
 <script src="openai-provider.js"></script>
 <script src="story-core.js"></script>
 <script src="story-library.js"></script>
@@ -1466,6 +1480,7 @@ const SETTINGS_ROUTES=[
   ["Camera & vision","advanced","Vision & activity","Seeing, thinking interval, and automatic actions"],
   ["Identity, memory & autonomy","advanced","Identity & memory","Name, memories, goals, and learning"],
   ["Personality rules","advanced","Personality","Edit OwlBot’s character"],
+  ["Runtime history","advanced","Runtime history","Local diagnostics, intentions, and event delivery"],
   ["Face recognition","advanced","Face recognition","Enable or disable remembering faces"],
   ["Permissions","advanced","Phone permissions","Camera, microphone, motion, and location"],
   ["Activity","advanced","Activity & tasks","Inspect what OwlBot is working on"],
@@ -2588,6 +2603,7 @@ function disconnectBody(){
 
 function onBodyMessage(raw){
   let m; try{ m = JSON.parse(raw); }catch(e){ return; }
+  if(typeof FLIGHT_RECORDER!=="undefined")FLIGHT_RECORDER.observeController(m);
   if(m.t==="ack"||m.t==="info"||m.t==="pong"){
     S.bodyLastSeenAt=Date.now();
     S.reconnectAttempts=0;
@@ -4477,7 +4493,9 @@ async function channelCommand(action,extra={}){
     else if(['walk_halt','turn_halt'].includes(action))stopNamedMotionLeases(action.split('_')[0]);
   }
   if(!bodyControllerReady()||S.sim)throw Error('Connect a responding Pico first.');
-  const ack=await sendAcknowledgedBodyCommand(Object.assign({t:'dog_cal',channel_action:action},extra),5000,'channel '+action);
+  const started=Date.now();let ack;
+  try{ack=await sendAcknowledgedBodyCommand(Object.assign({t:'dog_cal',channel_action:action},extra),5000,'channel '+action);}
+  finally{if(typeof flightRecord==='function')flightRecord(['stop','walk_halt','turn_halt'].includes(action)?'stop':'command',{ackMs:Date.now()-started,ok:Boolean(ack?.ok)});}
   if(!ack?.ok)throw Error(ack?.err||'Pico did not confirm the request.');
   return ack;
 }
@@ -4967,7 +4985,7 @@ function refreshSelfUI(){
 }
 function selfDiagnostic(){
   const affect=currentAffectSnapshot();
-  return {version:"7.76-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
+  return {version:"7.77-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
     recentIssues:SELF.issues.slice(-8),openIssues:SELF.issues.filter(x=>x.status!=="resolved").slice(-12),pending:SELF.pending,
     voice:{engine:VOICE.engine,name:VOICE.name,pitch:VOICE.pitch,rate:VOICE.rate,style:VOICE.style,
       identityLocked:true,failures:VOICE.edgeFails,busy:VOICE.busy,lastError:VOICE.lastError,
@@ -8542,6 +8560,7 @@ function taskLoad(){
 
 function taskSave(){
   TASKS.items=TASKS.items.slice(-40);
+  if(typeof INTENTIONS!=="undefined")TASKS.items.forEach(task=>INTENTIONS.syncTask(task));
   try{localStorage.setItem(TASKS_KEY,JSON.stringify(TASKS));}catch(e){}
   refreshTaskUI();
 }
@@ -9745,7 +9764,7 @@ const MIND = {
   on:false, busy:false, timer:null,
   history:[], ticks:0, calls:0, tokens:0, lat:0,
   vision:false, oneShotVision:false, voice:true, motionArmed:true, gazeArmed:true, appToolsAllowed:true,
-  pendingUser:null, pendingAgentEvent:null, queuedUser:null, userTimer:null,
+  pendingUser:null, queuedUser:null, userTimer:null,
   userQueue:[],userSequence:0,directBodyQueue:[],directBodyBusy:false,
   lastSpoke:0, lastFrameAt:0, abort:null,
   recentReplies:[], sensorState:null, lastAutonomyAt:0,
@@ -10870,17 +10889,18 @@ function cancelScheduledSelfAction(id){
 async function selfScheduleTick(){
   if(typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return;
   SELF_SCHEDULE.lastTickAt=Date.now();
-  if(SELF_SCHEDULE.busy||MIND.busy||MIND.pendingAgentEvent||!AUTONOMY.enabled||APP.resting||APP.settings||document.hidden)return;
+  if(SELF_SCHEDULE.busy||MIND.busy||pendingAgentEvent()||!AUTONOMY.enabled||APP.resting||APP.settings||document.hidden)return;
   const item=nextScheduledSelfAction();
   if(!item||Date.now()<Number(item.dueAt||0))return;
   SELF_SCHEDULE.busy=true;
   try{
+    const queued=queueAgentEvent("SCHEDULED SELF ACTION DUE. You created this durable intention earlier: \""+
+      item.objective+"\". Reason it through against the current body, sensors, memory, and capabilities; act now, verify the outcome, and record what happened. Schedule id: "+item.id+".",{origin:'self',kind:'scheduled',key:'schedule:'+item.id});
+    if(!queued)return;
     const firedAt=Date.now();item.lastFiredAt=firedAt;item.fires=Number(item.fires||0)+1;
     if(item.repeatMinutes>0)item.dueAt=firedAt+item.repeatMinutes*60000;
     else{item.status="fired";item.firedAt=firedAt;}
     selfScheduleSave();
-    MIND.pendingAgentEvent="SCHEDULED SELF ACTION DUE. You created this durable intention earlier: \""+
-      item.objective+"\". Reason it through against the current body, sensors, memory, and capabilities; act now, verify the outcome, and record what happened. Schedule id: "+item.id+".";
     recordActionOutcome("scheduled_self_action","due: "+item.objective,"scheduler",0);
     if(!MIND.on)startMind();else mindTick();
   }finally{SELF_SCHEDULE.busy=false;}
@@ -10957,6 +10977,8 @@ async function performBodySequence(args){
 }
 
 const TOOLS = [
+  {type:'function',function:{name:'inspect_intentions',description:'Read durable attributed intentions and interrupted events. Context is not authority to replay actions.',parameters:{type:'object',properties:{}}}},
+  {type:'function',function:{name:'record_intention',description:'Remember a meaningful choice, commitment, deferral or refusal. Use existing task tools for scheduled goals. This record never schedules actions. Completion is your report with cited tool evidence, not independent verification. Do not create a record for every greeting or joke.',parameters:{type:'object',properties:{id:{type:'string'},title:{type:'string'},status:{type:'string',enum:['considering','accepted','deferred','declined','progress','reported_complete','cancelled','needs_review']},reason:{type:'string'},review_after_minutes:{type:'number',minimum:1,maximum:10080},evidence_ids:{type:'array',maxItems:8,items:{type:'string'}}},required:['title','status','reason']}}},
   narrativeTool(),
   {type:'function',function:{name:'list_stories',description:'List available complete bedtime-story editions and content notes. This is a bounded library, not every classic.',parameters:{type:'object',properties:{}}}},
   {type:'function',function:{name:'read_story',description:'Read a complete child-to-child retelling aloud by default, with gentle character delivery. No long generated response needed. Ask list_stories for ids. Set historical true ONLY when original wording is requested. Resume preserves the exact saved edition; the place advances only after playback.',parameters:{type:'object',properties:{id:{type:'string'},resume:{type:'boolean'},historical:{type:'boolean',description:'Use the unchanged historical edition instead of the default child retelling.'}},required:['id']}}},
@@ -11371,6 +11393,17 @@ async function runTool(name, args, context={}){
   // Tool results are evidence with limits, not prose to blindly speak aloud.
   if(typeof improvementWorkAllowed==='function'&&!improvementWorkAllowed(args)&&['create_task','create_personal_goal','schedule_self_action'].includes(name))return 'Self-improvement is off; work not started.';
   if(name==='load_tools')return loadExecutiveTools(args.names);
+  if(name==='inspect_intentions')return JSON.stringify(INTENTIONS.context());
+  if(name==='record_intention'){
+    try{
+      if(args.id?.startsWith('task:'))throw Error('Use update_task or update_owner_task for task records.');
+      const existing=args.id&&INTENTIONS.snapshot().intentions.find(i=>i.id===args.id);
+      if(args.id&&!existing)throw Error('Unknown intention ID; omit id to create a new record.');
+      const item=INTENTIONS.intention({id:existing?.id,origin:existing?.origin||(MIND.activeUserTurn||MIND.eventOrigin==='owner'?'owner':'self'),title:args.title,status:args.status,reason:args.reason,dueAt:Date.now()+Number(args.review_after_minutes)*60000,evidenceIds:args.evidence_ids||[]});
+      if(typeof flightRecord==='function')flightRecord('intention',{origin:item.origin,status:item.status});
+      return JSON.stringify(item);
+    }catch(e){return JSON.stringify({ok:false,error:e.message});}
+  }
   if(name==='estimate_travel'){try{return JSON.stringify(estimateTravel(args));}catch(e){return JSON.stringify({calibrated:false,error:e.message,motionSent:false});}}
   if(name==='start_walking'){try{const result=startWalkingStream(args);if(context.signal&&WALK_STREAM.session)WALK_STREAM.session.mindOwned=true;return JSON.stringify(result);}catch(e){return JSON.stringify({accepted:false,error:e.message});}}
   if(name==='stop_walking')return JSON.stringify(await stopWalkingStream(args.reason));
@@ -11912,11 +11945,10 @@ function directBodyIntent(text){
 }
 function scheduleRouteRecovery(direction,evidence){
   if(APP.resting||!MIND.motionArmed)return false;
-  if(String(MIND.pendingAgentEvent||'').includes("ROUTE RECOVERY requested by the owner's attempted "+direction+' walk.'))return true;
   const event="ROUTE RECOVERY requested by the owner's attempted "+direction+" walk. The fresh camera gate paused that direction: "+
     String(evidence||"blocked immediate corridor").replace(/\s+/g," ").slice(0,280)+
     ". Keep the failed direction stopped. Use a bounded turn or head look to inspect another direction, obtain fresh visual evidence, and try one gait cycle only if its immediate corridor is clear. Do not ask for per-step approval, do not repeat the refusal, and re-check the original direction later because the obstruction may move.";
-  MIND.pendingAgentEvent=MIND.pendingAgentEvent?MIND.pendingAgentEvent+"\n"+event:event;
+  if(!queueAgentEvent(event,{origin:'owner',kind:'route_recovery',key:'route:'+direction}))return false;
   const pauseGeneration=MIND.pauseGeneration||0;
   setTimeout(()=>{
     if(APP.resting||APP.settings||(MIND.pauseGeneration||0)!==pauseGeneration)return;
@@ -11974,7 +12006,7 @@ function handleDirectBodyIntent(text){
   if(!MIND.activeUserTurn){
     // A direct body command preempts autonomous reasoning, but the reliable
     // human queue above still retains every spoken request.
-    MIND.queuedUser=null;MIND.pendingUser=null;MIND.pendingAgentEvent=null;
+    MIND.queuedUser=null;MIND.pendingUser=null;cancelAgentEvents('Direct owner command superseded queued work');
     if(MIND.userTimer){clearTimeout(MIND.userTimer);MIND.userTimer=null;}
     if(MIND.abort){try{MIND.abort.abort();}catch(e){}}
   }
@@ -12731,8 +12763,8 @@ async function perceptionTick(){
         similarity.toFixed(2)+", optical-flow energy "+flowEnergy.toFixed(2)+"):\n"+report+
         "\nAppraise what this changes. Update or open a wonder only if the evidence earns continuity. "+
         "Act through available capabilities when useful; otherwise retain the perception without manufacturing speech.";
-      if(!MIND.pendingUser&&!MIND.queuedUser&&!MIND.pendingAgentEvent){
-        MIND.pendingAgentEvent=event;wakeMind=true;
+      if(!MIND.pendingUser&&!MIND.queuedUser){
+        wakeMind=Boolean(queueAgentEvent(event,{origin:'self',kind:'perception',key:'perception'}));
       }
     }else PERCEPTION.stableRuns++;
     log("autonomous vision "+level+"; similarity "+similarity.toFixed(2)+
@@ -12990,7 +13022,8 @@ async function mindTick(){
   if(Date.now()>=(MIND.rateRetryAt||0))MIND.rateRetryAt=0;
   const userTurn = String(MIND.pendingUser||"").trim();
   if(!userTurn&&typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return;
-  const agentEvent=String(MIND.pendingAgentEvent||"").trim();
+  const queuedEvent=userTurn?null:pendingAgentEvent();
+  const agentEvent=queuedEvent?.text||'';
   const wantsSelfGoal=AUTONOMY.enabled&&/\b(?:what do you want|what would you like|what goal|your goals?|next goal|choose (?:a|your)(?: next)? goal|pick (?:a|your)(?: next)? goal|do on your own|own goal|commit to (?:a|your) goal)\b/i.test(userTurn);
   // Do not consume and reschedule an autonomy cycle while speech or hearing
   // would force us to discard it. Wait, then create the event when it can run.
@@ -13001,7 +13034,7 @@ async function mindTick(){
   const socialTurn=!userTurn&&/^SOCIAL CURIOSITY MOMENT\b/.test(autonomousEvent);
   const urgentTurn=!userTurn&&!autonomyTurn&&!perceptionTurn&&!socialTurn&&
     /\b(?:fall|free fall|impact|critical|emergency|low-power|overheat|thermal)\b/i.test(autonomousEvent);
-  const ownerEventTurn=!userTurn&&Boolean(agentEvent)&&!autonomyTurn&&!perceptionTurn&&!socialTurn;
+  const ownerEventTurn=!userTurn&&queuedEvent?.origin==='owner';
   MIND.autonomyTurn=autonomyTurn;
   MIND.perceptionTurn=perceptionTurn;
   MIND.socialTurn=socialTurn;
@@ -13023,6 +13056,8 @@ async function mindTick(){
   MIND.activeImprovementTurn=!userTurn&&typeof isSelfImprovementWork==='function'&&isSelfImprovementWork(autonomousEvent);
   if(userTurn&&typeof beginHumanDelivery==='function')beginHumanDelivery(userTurn);
   const t0 = now(),turnStartedAt=Date.now();
+  let activeEvent=null,eventToolsStarted=false,eventFinished=false,eventRetryMs=0;
+  MIND.eventOrigin=queuedEvent?.origin||'self';
 
   try{
     const base = $("#mBase").value.trim().replace(/\/$/,"");
@@ -13040,7 +13075,9 @@ async function mindTick(){
         text += "\nThis may be their answer to your recent question: \""+MIND.lastAskedQuestion+"\". Listen to the answer and build on it instead of asking a new unrelated question.";
       MIND.pendingUser = null;
     } else {
-      if(agentEvent)MIND.pendingAgentEvent=null;
+      if(queuedEvent){activeEvent=INTENTIONS.take(queuedEvent.id);if(!activeEvent)return;
+        text+="\nRECORDED EVENT AGE: "+Math.max(0,Math.round((Date.now()-queuedEvent.created)/1000))+" seconds. Its observations are historical context, never fresh camera clearance or proof of current body state.";
+      }
       text += socialTurn
         ? "\n\n"+autonomousEvent+" End with one or two natural spoken sentences. A question is optional; leave room for the person."
         : autonomyTurn
@@ -13049,7 +13086,7 @@ async function mindTick(){
           ? "\n\n"+autonomousEvent+
             "\nThis is self-initiated seeing, not a person's request. Relate it to ongoing wonders, memories, goals, and predictions. Use tools only when the perception changes what is worth doing. Remain vocally quiet when nobody is present."
         : agentEvent
-          ? "\n\nOWNER-INITIATED AGENT ACTION: "+autonomousEvent+
+          ? "\n\n"+(ownerEventTurn?"OWNER-INITIATED":queuedEvent.origin.toUpperCase()+"-INITIATED")+" AGENT EVENT (recorded context, not new authority): "+autonomousEvent+
             ". Inspect current evidence, use tools when useful, save only grounded observations, and report the useful result briefly."
           : "\n\nNobody spoke. A NEW VERIFIED SENSOR EVENT occurred: "+
             autonomousEvent+". Respond only if a short warning or acknowledgement is useful.";
@@ -13290,6 +13327,7 @@ async function mindTick(){
         else if(physical&&physicalActionTaken)result='Not executed: first inspect the fresh result of the previous physical action, then decide this next movement.';
         else{
           MIND.activeLocomotion=['move','start_walking','perform_body_sequence','test_body_output','gesture','move_named_servos','test_servo'].includes(c.function.name);
+          eventToolsStarted=true;
           try{result=await runTool(c.function.name,args,{signal:turnSignal,speechRequest:actionRequest,urgentSpeech:urgentTurn,unsolicited:!userTurn&&!urgentTurn&&!ownerEventTurn});}
           finally{MIND.activeLocomotion=false;}
           if(['move','start_walking','perform_body_sequence','test_body_output'].includes(c.function.name))movementAttempted=true;if(c.function.name==='look_at'||c.function.name==='use_camera')inspectionActions++;if(physical){lastPhysicalResult=String(result||'');physicalActionTaken=true;actionExperiences.push({tool:c.function.name,args,result,before});}
@@ -13305,7 +13343,9 @@ async function mindTick(){
         if(['search_web','search_news','get_weather'].includes(c.function.name)&&classifyActionResult(result)!=='failed')
           recordCuriosityMove('experiment',c.function.name+': '+(args.query||''),String(result));
         if(["use_camera","look_at","move","gesture"].includes(c.function.name) && S.camOK&&!String(result).startsWith('Not executed:')) viewChanged=true;
-        const toolMsg = {role:"tool", tool_call_id:c.id, content:String(result)};
+        const recordedEvidence=typeof INTENTIONS!=='undefined'&&!['record_intention','inspect_intentions'].includes(c.function.name)
+          ?INTENTIONS.evidence(c.function.name,result,{ok:classifyActionResult(result)==='completed'}):null;
+        const toolMsg = {role:"tool", tool_call_id:c.id, content:String(result)+(recordedEvidence?'\nRecorded tool evidence ID: '+recordedEvidence.id+'. Tool report only; not independent proof of goal completion or physical arrival.':'')};
         messages.push(toolMsg);
       }
       // Complete narration is already queued. Do not spend remaining tool
@@ -13441,6 +13481,7 @@ async function mindTick(){
     MIND.lat = Math.round(now()-t0);
     $("#sTicks").textContent = MIND.ticks;
     $("#sLat").textContent = MIND.lat;
+    eventFinished=true;
     if(userTurn&&typeof finishHumanDelivery==='function')finishHumanDelivery('answered','Reply ready');
   }catch(e){
     if(e && e.name === "AbortError") return;
@@ -13454,12 +13495,13 @@ async function mindTick(){
       if(socialTurn)MIND.nextSocialAt=now()+delay;
       if(autonomyTurn)AUTONOMY.nextCycleAt=Date.now()+delay;
       if(perceptionTurn)PERCEPTION.nextAt=Date.now()+delay;
-      if(ownerEventTurn&&agentEvent)MIND.pendingAgentEvent=agentEvent;
+      if(activeEvent&&!eventToolsStarted)eventRetryMs=delay;
       MIND.failures=0;
       mindLog("automatic model turn deferred "+Math.ceil(delay/1000)+"s by the shared request budget");
       return;
     }
     const transientConnection=/failed to fetch|networkerror|network error|connection|timed out|timeout/i.test(String(e&&e.message||e));
+    if(activeEvent&&transientConnection&&!eventToolsStarted)eventRetryMs=30000;
     if(userTurn&&transientConnection){
       retryHumanDelivery(userTurn,e);
       return;
@@ -13490,7 +13532,7 @@ async function mindTick(){
     // Three strikes and stop hammering it, but stay obviously broken rather
     // than quietly reverting to cute noises.
     if(MIND.failures >= 3){
-      stopMind();
+      stopMind({cancelEvents:false});
       $("#btnMood").textContent = "no mind";
       log("mind stopped after 3 failures","e");
     }
@@ -13500,6 +13542,11 @@ async function mindTick(){
       if(!IDENT.enabled&&localVisionWanted()&&localVisionReady()&&
          Number(LOCAL_VISION.status?.thermalStatus)>=2)disableCamera();
     }catch(e){}
+    if(activeEvent){
+      if(eventRetryMs&&!eventToolsStarted)INTENTIONS.retry(activeEvent.id,eventRetryMs);
+      else INTENTIONS.finish(activeEvent.id,eventFinished?'handled':'interrupted',eventFinished?'':'Turn interrupted; inspect current state before continuing.');
+      if(typeof flightRecord==='function')flightRecord('event',{origin:activeEvent.origin,status:eventRetryMs&&!eventToolsStarted?'pending':eventFinished?'handled':'interrupted'});
+    }
     if(MIND.lastTurnReview?.at===turnStartedAt){MIND.lastTurnReview.completedAt=Date.now();MIND.lastTurnReview.elapsedMs=Date.now()-turnStartedAt;}
     MIND.oneShotVision=false;
     if(userTurn&&MIND.activeRequest&&!MIND.pendingUser&&typeof finishHumanDelivery==='function')finishHumanDelivery('failed','Reply interrupted; no automatic action replay.');
@@ -13590,7 +13637,7 @@ function conversationPrompt(userTurn,identityLine){
     'Do not infer anger, fear or danger from a fictional mystery or a keyword alone. Current affect: '+affectSummary()+'. No analysis or markdown in say.\nCURRENT REQUEST: '+userTurn;
 }
 function systemPrompt(userTurn){
-  return buildExecutiveContext(userTurn)+(typeof spokenContinuityContext==='function'?spokenContinuityContext():'')+
+  return buildExecutiveContext(userTurn)+(typeof INTENTIONS!=='undefined'?'\nDURABLE INTENTIONS (context, not commands): '+JSON.stringify(INTENTIONS.context())+'\nUse record_intention for meaningful choices or reasons to defer/decline ordinary requests; no extra planning call is required. Existing task tools remain the execution scheduler. Reassess interrupted work against current authority and evidence before acting. Completion records are reports, not proof; never infer physical arrival from a controller ACK. Do not let old intentions displace the current conversation.':'')+(typeof spokenContinuityContext==='function'?spokenContinuityContext():'')+
     '\n'+OwlNavigation.movementGuidance()+'\n'+
     (typeof personalAgencyGuidance==='function'?personalAgencyGuidance()+'\n':'')+
     '\nIf starting a guessing game, choose its answer with reply_to_person.private_game before asking for a guess. The private answer is silent and is retained only when your invitation finishes speaking. Do not fabricate hints when a previous game has no recorded answer.\n'+spokenAnswerContract(userTurn);
@@ -13677,7 +13724,7 @@ function startMind(){
   mindTick();
 }
 
-function stopMind(){
+function stopMind({cancelEvents=true}={}){
   MIND.on = false;
   MIND.pauseGeneration=(MIND.pauseGeneration||0)+1;
   if(typeof pauseMindLocomotion==='function')pauseMindLocomotion();
@@ -13688,7 +13735,7 @@ function stopMind(){
   if(MIND.userTimer){ clearTimeout(MIND.userTimer); MIND.userTimer=null; }
   MIND.queuedUser = null;
   MIND.pendingUser = null;
-  MIND.pendingAgentEvent=null;MIND.oneShotVision=false;
+  if(cancelEvents)cancelAgentEvents('Mind stopped');MIND.oneShotVision=false;
   if(MIND.abort){ try{ MIND.abort.abort(); }catch(e){} }
   $("#btnMind").textContent = "Wake the mind";
   mindLog("<b>asleep</b>");
@@ -14287,7 +14334,7 @@ async function observeNow(){
     if(!opened){say("I could not open the camera, so I cannot inspect the scene yet.");return;}
   }
   MIND.oneShotVision=true;
-  MIND.pendingAgentEvent="The owner tapped Observe. Inspect exactly one fresh current camera frame and the sensor snapshot. Save a grounded world observation if it adds useful evidence. Explain what matters, not decorative detail.";
+  queueAgentEvent("The owner tapped Observe. Inspect exactly one fresh current camera frame and the sensor snapshot. Save a grounded world observation if it adds useful evidence. Explain what matters, not decorative detail.",{origin:'owner',kind:'observe',key:'observe'});
   if(!MIND.on)startMind();else mindTick();
 }
 
@@ -14298,7 +14345,7 @@ function askForTask(){
   if(!task)return;
   INNER.interactions.task++;INNER.lastInteractionAt=Date.now();innerSave();
   FACE.set("determined",7000,{source:"state",reason:"the user assigned the task: "+task.title,confidence:1});caption("task saved: "+task.title);
-  MIND.pendingAgentEvent="The owner assigned this persistent task: \""+task.title+"\". Acknowledge it briefly, decide the first grounded step, and use update_owner_task only when you have real progress evidence.";
+  queueAgentEvent("The owner assigned this persistent task: \""+task.title+"\". Acknowledge it briefly, decide the first grounded step, and use update_owner_task only when you have real progress evidence.",{origin:'owner',kind:'task',key:'task:'+task.id});
   if(!MIND.on)startMind();else mindTick();
 }
 
@@ -14334,7 +14381,7 @@ function addTaskFromControls(){
   const input=$("#taskIn"),task=addOwnerTask(input.value);
   if(!task)return;
   input.value="";caption("task saved: "+task.title);
-  MIND.pendingAgentEvent="The owner assigned this persistent task: \""+task.title+"\". Decide the first grounded step and report progress only with evidence.";
+  queueAgentEvent("The owner assigned this persistent task: \""+task.title+"\". Decide the first grounded step and report progress only with evidence.",{origin:'owner',kind:'task',key:'task:'+task.id});
   APP.resumeMind=true;
 }
 $("#btnAddTask").onclick=addTaskFromControls;
@@ -15100,7 +15147,7 @@ document.addEventListener("visibilitychange", ()=>{
   if(document.hidden){
     if(typeof stopDriveRobotIfActive==='function')stopDriveRobotIfActive();
     if(S.running) stopRun();
-    stopMind();
+    stopMind({cancelEvents:false});
     log("backgrounded — mind and motion stopped","w");
   }else{
     if(!APP.resting&&!APP.settings&&!S.ws&&bodyConnectionConfigured()&&!S.manualDisconnect){
@@ -15125,6 +15172,7 @@ document.addEventListener("visibilitychange", ()=>{
 <script src="context-memory.js"></script>
 <script src="inquiry-progress.js"></script>
 <script src="executive-context.js"></script>
+<script src="runtime-history.js"></script>
 
 <script>openAiInitialize();</script>
 </body>
