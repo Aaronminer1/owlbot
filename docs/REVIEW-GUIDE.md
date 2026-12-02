@@ -7,7 +7,7 @@ then follow the shared state and native boundaries below.
 
 ## Read in this order
 
-For this release, read [UPDATE-7.78.md](UPDATE-7.78.md) first; [UPDATE-7.77.md](UPDATE-7.77.md) describes continuity and diagnostics; [UPDATE-7.76.md](UPDATE-7.76.md) documents the preceding audit fixes. In addition to the
+For this release, read [UPDATE-7.79.md](UPDATE-7.79.md) first; [UPDATE-7.78.md](UPDATE-7.78.md) describes retained camera recovery; [UPDATE-7.77.md](UPDATE-7.77.md) describes continuity and diagnostics; [UPDATE-7.76.md](UPDATE-7.76.md) documents the preceding audit fixes. In addition to the
 `intentions.js` (durable events and reported outcomes), `flight-recorder.js`
 (local metadata only), and `runtime-history.js` (owner inspection). For the
 navigation files below, review `exploration-momentum.js` (follow-through, not

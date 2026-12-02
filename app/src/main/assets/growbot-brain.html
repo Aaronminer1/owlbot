@@ -883,7 +883,9 @@
     <label>Pause after each movement (ms)<input id="walkSettle" type="number" min="0" max="500" step="10" value="20"></label>
     <label>Leg lift (% of saved Down-to-Up travel)<input id="walkLift" type="number" min="10" max="100" step="5" value="50"></label>
     <label>Camera facing the robot’s forward direction<select id="walkForwardCamera"><option value="">Choose the mounted direction</option><option value="front">Screen / selfie camera</option><option value="back">Rear camera</option></select></label>
-    <label>Walking vision<select id="walkVisionRoute"><option value="follow">Use main vision setting</option><option value="fast-openai">Fast navigation · OpenAI Terra (uses selected OpenAI account)</option></select></label>
+    <label>Walking vision<select id="walkVisionRoute"><option value="follow">Use main vision setting</option><option value="fast-openai">Cloud navigation · selected OpenAI account</option></select></label>
+    <label>Cloud walking model<input id="walkVisionModel" type="text" value="gpt-6.1-terra" spellcheck="false"></label>
+    <p class="hint">Uses the selected OpenAI account for walking checks. Your conversation model stays separate. Cloud navigation never falls back to the phone model.</p>
     <label>Forward walking correction<select id="walkSteeringMode"><option value="adaptive">Camera heading with drift trim</option><option value="fixed-right-24">Fixed 24% right correction</option><option value="fixed-right-28">Fixed 28% right correction</option><option value="fixed-right-30">Fixed 30% right correction</option><option value="fixed-right-32">Fixed 32% right correction</option></select></label>
     <label>Adaptive walking drift trim (+right, −left)<input id="walkSteeringTrim" type="number" min="-0.16" max="0.16" step="0.02" value="0"></label>
     <p class="hint">Fixed correction keeps the same rightward stroke on every forward walking cycle. Camera clearance checks remain active; camera heading does not change this correction. Separate turn commands are unchanged.</p>
@@ -4985,7 +4987,7 @@ function refreshSelfUI(){
 }
 function selfDiagnostic(){
   const affect=currentAffectSnapshot();
-  return {version:"7.78-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
+  return {version:"7.79-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
     recentIssues:SELF.issues.slice(-8),openIssues:SELF.issues.filter(x=>x.status!=="resolved").slice(-12),pending:SELF.pending,
     voice:{engine:VOICE.engine,name:VOICE.name,pitch:VOICE.pitch,rate:VOICE.rate,style:VOICE.style,
       identityLocked:true,failures:VOICE.edgeFails,busy:VOICE.busy,lastError:VOICE.lastError,

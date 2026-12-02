@@ -324,27 +324,28 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
   if(options.courseCorrection)prompt=useLocal?namedWalkCoursePrompt(target,options.corridor):namedWalkCombinedCoursePrompt(direction,target,options.corridor);
   if(options.detour)prompt=namedWalkDetourPrompt(options.target,options.corridor);
   const compactNavigation=fastNavigation&&!options.detour;
-  if(compactNavigation)prompt=OwlNavigation.prompt(direction,target,options.corridor,options.courseCorrection);
+  if(compactNavigation)prompt=options.courseCorrection?OwlNavigation.prompt(direction,target,options.corridor,true):OwlNavigation.clearancePrompt(direction,target);
   // Actual metric evidence supplements the pixels; it never overrides a
   // visible immediate hazard or authorizes a step by itself. Head-down/side
   // echoes are explicitly not forward clearance. No additional model call.
   if(typeof spatialVisionContext==='function')prompt+=' Nonvisual sensor context (not image evidence): '+spatialVisionContext(direction)+
     ' Assess only the immediate connected floor corridor. A farther wall with open floor before it is not an immediate blockage. Keep the requested response format.';
   $('#namedWalkStatus').textContent=(options.keepAligned?'Checking ahead while walking':'Feet down · checking')+' · '+direction+' path with a fresh camera image…';
-  let report='',finishReason=null;
+  let report='',finishReason=null,navigationModel=null;
   if(useLocal){
     const result=await localVisionInfer(img,prompt,signal);report=String(result.text||'');
   }else{
     if(route==='local')throw Error('On-phone vision is unavailable; walking stopped.');
-    const model=fastNavigation?'gpt-6.1-terra':$('#mVisionModel').value.trim(),base=$('#mBase').value.trim().replace(/\/$/,'');
+    const model=fastNavigation?($('#walkVisionModel')?.value?.trim()||'gpt-6.1-terra'):$('#mVisionModel').value.trim(),base=$('#mBase').value.trim().replace(/\/$/,'');
     if(!model||!base)throw Error('Choose a vision model before walking.');
+    navigationModel=model;
     const timeout=PROVIDERS[$('#mProvider').value]?.localOnly?90000:45000;
     // Clearance is a dependency of the active action, not ambient perception.
     // Background vision yields to the user turn that is awaiting this result,
     // so classifying it as vision would deadlock until the request timed out.
     // Keep the same JSON contract before and during motion. A 16-token switch
     // discarded otherwise valid provider replies and concealed truncation.
-    const r=await mindFetch(base+'/chat/completions',{method:'POST',headers:mindHeaders(),signal,rateClass:fastNavigation?'navigation':'user',rateReservation,body:JSON.stringify({model,stream:false,think:false,reasoning_effort:'none',...(fastNavigation?{openai_reasoning_effort:'none'}:{}),temperature:0,max_tokens:350,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url:img}}]}]})},timeout);
+    const r=await mindFetch(base+'/chat/completions',{method:'POST',headers:mindHeaders(),signal,rateClass:fastNavigation?'navigation':'user',rateReservation,body:JSON.stringify({model,stream:false,think:false,reasoning_effort:'none',...(fastNavigation?{openai_reasoning_effort:'none'}:{}),temperature:0,max_tokens:350,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url:img,...(compactNavigation&&!options.courseCorrection?{detail:'low'}:{})}}]}]})},timeout);
     if(!r.ok)throw Error('The path camera check failed (HTTP '+r.status+'); walking stopped.');
     const j=await r.json();report=j.choices?.[0]?.message?.content||'';finishReason=j.choices?.[0]?.finish_reason||null;
   }
@@ -352,10 +353,10 @@ async function checkNamedWalkPathAligned(direction,guard,signal,options={}){
   if(S.cameraFacing!==facing)throw Error('The camera direction changed during the check; walking stopped.');
   if(headGeneration!==null&&HEAD.generation!==headGeneration)throw Error('The head moved or stopped during the path check; a new aligned view is required.');
   await readWalkingHeadView(facing,headView);cameraGuard();
-  NW.visionTelemetry={route:fastNavigation?'fast-openai-terra':useLocal?'phone-local':'configured-provider',latencyMs:Math.round(walkVisionClock()-capturedAt),whileMoving:movingCompact,at:Date.now(),finishReason,responseExcerpt:String(report).slice(0,240)};
-  if(typeof flightRecord==='function')flightRecord('vision',{route:NW.visionTelemetry.route,latencyMs:NW.visionTelemetry.latencyMs,moving:movingCompact});
+  NW.visionTelemetry={route:fastNavigation?'openai-navigation':useLocal?'phone-local':'configured-provider',model:navigationModel,latencyMs:Math.round(walkVisionClock()-capturedAt),whileMoving:movingCompact,at:Date.now(),finishReason,responseExcerpt:String(report).slice(0,240)};
+  if(typeof flightRecord==='function')flightRecord('vision',{route:NW.visionTelemetry.route,model:navigationModel,latencyMs:NW.visionTelemetry.latencyMs,moving:movingCompact});
   if(finishReason==='length')throw Error('Path response was truncated by the vision provider; walking stopped. This is not an obstacle or wiring diagnosis.');
-  if(compactNavigation){try{report=OwlNavigation.expand(report);}catch(e){throw walkNavigationError('vision_format',e.message);}}
+  if(compactNavigation){try{report=options.courseCorrection?OwlNavigation.expand(report):OwlNavigation.expandClearance(report,target);}catch(e){throw walkNavigationError('vision_format',e.message);}}
   if(options.detour)return {...parseWalkDetour(report),capturedAt,headGeneration,headView,cameraFacing:facing};
   if(options.courseCorrection&&!useLocal){
     if(typeof spatialRecordVision==='function')spatialRecordVision(null,capturedAt,direction);
@@ -471,11 +472,14 @@ async function runNamedForwardWalk(options={}){
   };
   guard();
   const info=await channelCommand('info');
-  const courseCorrection=options.courseCorrection===true&&direction==='forward';
+  const requestedCourseCorrection=options.courseCorrection===true&&direction==='forward';
   if(options.onController)options.onController(info);
-  if(courseCorrection&&!info.named_turn?.partial_turn)throw Error('Small course corrections require updated Pico firmware; no full turn substituted.');
   const fixedFraction={'fixed-right-24':.24,'fixed-right-28':.28,'fixed-right-30':.30,'fixed-right-32':.32}[$('#walkSteeringMode')?.value];
   const fixedRight=!bench&&direction==='forward'&&fixedFraction!=null;
+  // Fixed trim deliberately ignores camera heading. Do not run an unused
+  // heading inference before every clearance check (two serial local calls).
+  const courseCorrection=requestedCourseCorrection&&!fixedRight;
+  if(courseCorrection&&!info.named_turn?.partial_turn)throw Error('Small course corrections require updated Pico firmware; no full turn substituted.');
   if(fixedRight&&info.named_walk?.inline_steering!==1)throw Error('Fixed walking correction requires updated Pico steering firmware');
   const inlineSteering=(courseCorrection||fixedRight)&&info.named_walk?.inline_steering===1;
   const steeringRow=inlineSteering?info.channel_state?.channels?.find(c=>c.channel===Number($('#driveTurnChannel').value)):null;
