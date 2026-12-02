@@ -7,7 +7,7 @@ then follow the shared state and native boundaries below.
 
 ## Read in this order
 
-For this release, read [UPDATE-7.54.md](UPDATE-7.54.md) first. In addition to the
+For this release, read [UPDATE-7.75.md](UPDATE-7.75.md) first. In addition to the
 navigation files below, review `exploration-momentum.js` (follow-through, not
 permission), `owner-motion-request.js` (explicit feet hold), and the tool-loop
 cancellation checks before/after asynchronous calls.
@@ -81,21 +81,25 @@ the next cycle. They are not interchangeable. Slow inference can still make the
 controller wait with its feet down; this is not a hard-real-time vision system.
 
 The normal preview freshness window is 2,500 ms. Inference time consumes that
-budget. Reusing an old clear answer is not a way to improve throughput.
+budget. A stopped-run course report may be handed to the immediate turn only
+while its camera, heading and age still match (under 2 seconds). Recovery from a
+connection loss always requires new evidence.
 
 ### What happens when progress fails?
 
 | Condition | Current behavior |
 | --- | --- |
-| Visible blockage / uncertain floor | Keep destination, wait with backoff, obtain new evidence |
-| Repeated forward blockage | If a fresh view shows floor and swept space for a small alternative turn, try it; then require a fresh one-cycle forward approach |
+| Visible blockage / uncertain floor | Keep destination and obtain new evidence; uncertainty alone does not authorize a turn |
+| Forward blockage | If a fresh view shows floor and swept space for a small alternative turn, try it; then require a fresh one-cycle forward approach |
 | Malformed, slow or unavailable vision | Treat as service failure, not an invented obstacle; terminate after four failed runs total |
-| Heading drift | Recheck direction, use small calibrated turn fractions, resume the same session with fresh clearance |
-| Stop, Rest, motor authority change or connection change | Invalidate/abort work; do not resume solely because the connection returns |
+| Heading drift | Use selected inline steering (up to 32% calibrated turn travel); when a separate correction is needed, recheck direction and resume the same session with fresh clearance |
+| Stop, Rest, motor authority change, Settings or manual Disconnect | Invalidate/abort work; reconnection cannot restart canceled travel |
+| Involuntary controller loss | Retain destination, retry connection without a maximum attempt count, halt leftover motion, validate unchanged calibration/gait and obtain fresh clearance before resuming |
 | Halt not confirmed | Do not start a recovery movement based on an assumed stop |
 
 Recovery delays grow from 1 second to at most 15 seconds. The session's default
-reassessment deadline is 300 seconds (caller range 10–600). Checked detours use
+reassessment deadline is 300 seconds (caller range 10–600), excluding time spent
+waiting for the controller connection. Link repair retries pause 3 seconds. Checked detours use
 0.08 of a taught turn and allow at most two without controller-reported cycle
 progress; drift corrections may increase from 0.08 to 0.12 to 0.16. These limits
 are software budgets, not measurements of clearance, balance, yaw or travel.
