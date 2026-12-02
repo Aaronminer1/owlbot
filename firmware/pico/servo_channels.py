@@ -22,6 +22,7 @@ class ServoChannels:
         self.calibration = False
         self.parallel = False
         self.owning = False
+        self.hold_reason = None
         self.speed = 100
         self.config_error = None
         for ch in range(16):
@@ -113,7 +114,15 @@ class ServoChannels:
             self.board.release(ch+1)
         return dict(candidate)
 
+    def hold(self, reason):
+        """Freeze commanded PWM after supervision loss; do not guess a new pose."""
+        self.active = None
+        self.queue = []
+        self.last_tick = None
+        self.hold_reason = str(reason) if self.owning else None
+
     def stop(self):
+        self.hold_reason = None
         if hasattr(self, 'stop_stock'): self.stop_stock()
         if hasattr(self, 'stop_head'): self.stop_head()
         self.owning=False
@@ -179,6 +188,7 @@ class ServoChannels:
             self.dog.release();self.gaze.release()
             self.current={}
         self.owning=True
+        self.hold_reason=None
         if walk_support:
             # A held, known command is retained and ramps normally to Down.
             # No PWM is emitted here; the regular scheduler writes the target.

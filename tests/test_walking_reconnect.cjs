@@ -17,7 +17,7 @@ function fixture({offline=false,attempts=0,changed=false,blocked=false}={}){
  vm.createContext(b);vm.runInContext(source,b);
  b.walkRecoveryPause=async(ms,guard,signal)=>{clock+=ms;await tick();guard();if(signal.aborted)throw Error('cancelled');};
  const start=()=>b.startWalkingStream({target:'car',max_seconds:10,allow_detour:false});
- return {b,start,info,commands,counts:()=>({runs,repairs,frames,walkCommands}),drop:()=>{ready=false;pending.reject(Error('ack timeout'));},finish:()=>pending.resolve('target nearby'),setRepair:fn=>b.repairBodyRuntime=fn,setCommand:fn=>b.channelCommand=fn,setReady:v=>ready=v};
+ return {b,start,info,commands,counts:()=>({runs,repairs,frames,walkCommands}),fault:error=>pending.reject(error),drop:()=>{ready=false;pending.reject(Error('ack timeout'));},finish:()=>pending.resolve('target nearby'),setRepair:fn=>b.repairBodyRuntime=fn,setCommand:fn=>b.channelCommand=fn,setReady:v=>ready=v};
 }
 (async()=>{
  // More than five minutes offline must not exhaust a ten-second active-motion
@@ -29,6 +29,17 @@ function fixture({offline=false,attempts=0,changed=false,blocked=false}={}){
  assert.equal(f.b.walkingStreamStatus().target,'car');assert.equal(f.b.walkingStreamStatus().completedCycles,4);
  assert.equal(f.b.walkingStreamStatus().connectionRecoveries,1);assert(f.b.walkingStreamStatus().connectionWaitMs>300000);
  f.finish();await tick();assert.equal(f.b.walkingStreamStatus().active,false);
+ // A confirmed lease-fault hold recovers even with a responding transport.
+ const named=fs.readFileSync(root+'named-walk.js','utf8');
+ for(const cause of ['manual_control_timed_out','walking_supervisor_timed_out']){
+  for(const held of [false,true]){
+   let first=true;const b={channelCommand:async action=>{if(first){first=false;throw Error(cause);}return {named_walk:{run_id:7,running:false,error:cause,holding_after_fault:held}};}};
+   vm.createContext(b);vm.runInContext(named.slice(named.indexOf('async function pollNamedWalkingRun('),named.indexOf('function parseWalkClearance(')),b);
+   let fault;try{await b.pollNamedWalkingRun(7,true,()=>{});}catch(e){fault=e;}
+   assert.equal(fault.walkingConnection,held);
+   if(held){const resumed=fixture();resumed.start();await tick();resumed.fault(fault);await tick();await tick();assert.equal(resumed.counts().runs,2);assert.equal(resumed.counts().frames,2);resumed.finish();await tick();}
+  }
+ }
  // An already-offline request waits too, without sending motion.
  const offline=fixture({offline:true,attempts:2});offline.start();await tick();assert.equal(offline.counts().walkCommands,0);
  for(let n=0;n<8&&offline.counts().runs<1;n++)await tick();assert.equal(offline.counts().runs,1);offline.finish();await tick();

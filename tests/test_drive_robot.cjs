@@ -16,7 +16,7 @@ const box={NW:{running:false},APP:{settings:true,resting:true},CHANNEL_SETUP:{ge
     if(action==='turn_run'){commanded={'7':1515};if(stopAfterMove)box.CHANNEL_SETUP.generation++;return {named_turn:{run_id:1}};}
     if(action==='move'){commanded={[args.targets[0].channel]:args.targets[0].pulse_us};if(stopAfterMove)box.CHANNEL_SETUP.generation++;return {accepted:1};}
   }};
-vm.createContext(box);vm.runInContext(source.slice(0,source.indexOf('for(const [id,direction]')),box);vm.runInContext('renderDriveRobot=()=>{}',box);
+box.startNamedMotionLease=()=>()=>{};vm.createContext(box);vm.runInContext(source.slice(0,source.indexOf('for(const [id,direction]')),box);vm.runInContext('renderDriveRobot=()=>{}',box);
 (async()=>{
   for(const direction of ['forward','backward']){
     calls.length=0;await box.driveRobotAction(direction);

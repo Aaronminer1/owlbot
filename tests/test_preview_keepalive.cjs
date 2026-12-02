@@ -11,7 +11,7 @@ const b={Date,Promise,AbortController,APP:{resting:false,settings:false},CHANNEL
    return {named_walk:{run_id:9,cycles:1,continuous:true,running:true,waiting_for_vision:true,completed_cycles:1}};
   }
   return {ok:true};
- }};vm.createContext(b);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),b);
+ }};b.startNamedMotionLease=()=>()=>{};vm.createContext(b);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),b);
 b.checkNamedWalkPath=async()=>({headGeneration:1,capturedAt:Date.now()});
 b.checkNamedWalkPathAligned=()=>new Promise(r=>{resolveView=r;});
 (async()=>{

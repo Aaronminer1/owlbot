@@ -76,13 +76,13 @@ class NamedTurn(NamedGait):
     def keepalive(self, run_id):
         if not self.running or run_id!=self.run_id: raise ValueError('no_matching_turn')
         if time.ticks_diff(time.ticks_ms(),self.lease_at)>3000:
-            self.error='turn_control_timed_out';self.cancel();raise ValueError(self.error)
+            self.hold_fault('turn_control_timed_out');raise ValueError(self.error)
         self.lease_at=time.ticks_ms()
         return self.status()
 
     def step(self):
         if self.running and time.ticks_diff(time.ticks_ms(),self.lease_at)>3000:
-            self.error='turn_control_timed_out';self.cancel();return
+            self.hold_fault('turn_control_timed_out');return
         super().step()
 
     def status(self):

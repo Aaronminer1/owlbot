@@ -1,4 +1,4 @@
-# Experimental shared Pico body controller — 7.19-inline-steering2
+# Experimental shared Pico body controller — 7.20-supervision-hold
 
 Start with [the controller review guide](../../docs/PICO-CONTROLLER.md).
 This is OwlBot's adaptation of the GrowBot protocol/driver for a calibrated
@@ -18,7 +18,7 @@ actually faces forward on yours. Legacy head-capable layouts remain supported.
 Walking steering uses calibrated Closed/Open travel and returns to Closed during
 the gait. The firmware maximum is 0.32; app correction preferences remain local.
 Reset diagnostics record hardware reset evidence separately from radio recovery.
-See [the 7.75 app update](../../docs/UPDATE-7.75.md) for reconnection behavior.
+See [the 7.76 audit update](../../docs/UPDATE-7.76.md) for supervision holds and reconnection behavior.
 
 ## Files and ownership
 

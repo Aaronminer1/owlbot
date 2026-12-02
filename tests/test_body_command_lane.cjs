@@ -18,5 +18,14 @@ vm.runInContext(part('function wsSend(','/* The hardened direct link'),box);
   const rawSlow=box.sendAcknowledgedBodyCommand({t:'slow'},3000);await Promise.resolve();await Promise.resolve();
   const rawQueued=box.sendAcknowledgedBodyCommand({t:'move'},3000);box.wsSend({t:'stop'});
   assert.equal((await rawSlow).ok,0);assert.equal((await rawQueued).ok,0);
+  Object.assign(box,{localStorage:{getItem:()=>null,setItem(){}},MIND:{directBodyQueue:[]},NW:{},bodyControllerReady:()=>true,
+    channelCommand:action=>box.sendAcknowledgedBodyCommand({t:'dog_cal',channel_action:action})});
+  vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../app/src/main/assets/owner-motion-request.js'),'utf8'),box);
+  const heldSlow=box.sendAcknowledgedBodyCommand({t:'slow'},3000);await Promise.resolve();await Promise.resolve();
+  const heldQueued=box.sendAcknowledgedBodyCommand({t:'move'},3000);const before=sent.length;
+  box.acceptOwnerMotionRequest('Stop moving now');
+  assert.equal((await heldSlow).ok,0);assert.equal((await heldQueued).ok,0);
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.slice(before).map(m=>m.channel_action),['walk_halt','turn_halt']);
   console.log('PASS actual command lane and wsSend: priority/raw Stop, no late motion, nested head routing.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

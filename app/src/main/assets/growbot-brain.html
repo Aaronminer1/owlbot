@@ -2346,6 +2346,10 @@ function simMessage(obj){
 }
 
 function wsSend(obj){
+  if(typeof stopNamedMotionLeases==='function'){
+    if(['stop','release'].includes(obj?.t)||(obj?.t==='dog_cal'&&obj.channel_action==='stop'))stopNamedMotionLeases();
+    else if(obj?.t==='dog_cal'&&['walk_halt','turn_halt'].includes(obj.channel_action))stopNamedMotionLeases(obj.channel_action.split('_')[0]);
+  }
   if(['stop','release'].includes(obj?.t)&&typeof cancelWalkingSession==='function')cancelWalkingSession('Owner Stop or motor release');
   if(obj&&['stop','release'].includes(obj.t)&&obj.rid!==BODY_COMMAND_LANE.activeRid)invalidateBodyCommandQueue();
   if(typeof separateHead==='function'&&obj&&typeof obj==='object'){
@@ -4467,6 +4471,11 @@ function renderChannelEditor(){
   channelLabels();
 }
 async function channelCommand(action,extra={}){
+  // Stop supervision at intent time, even if this halt waits behind an ACK.
+  if(typeof stopNamedMotionLeases==='function'){
+    if(action==='stop')stopNamedMotionLeases();
+    else if(['walk_halt','turn_halt'].includes(action))stopNamedMotionLeases(action.split('_')[0]);
+  }
   if(!bodyControllerReady()||S.sim)throw Error('Connect a responding Pico first.');
   const ack=await sendAcknowledgedBodyCommand(Object.assign({t:'dog_cal',channel_action:action},extra),5000,'channel '+action);
   if(!ack?.ok)throw Error(ack?.err||'Pico did not confirm the request.');
@@ -4958,7 +4967,7 @@ function refreshSelfUI(){
 }
 function selfDiagnostic(){
   const affect=currentAffectSnapshot();
-  return {version:"7.75-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
+  return {version:"7.76-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
     recentIssues:SELF.issues.slice(-8),openIssues:SELF.issues.filter(x=>x.status!=="resolved").slice(-12),pending:SELF.pending,
     voice:{engine:VOICE.engine,name:VOICE.name,pitch:VOICE.pitch,rate:VOICE.rate,style:VOICE.style,
       identityLocked:true,failures:VOICE.edgeFails,busy:VOICE.busy,lastError:VOICE.lastError,
@@ -10537,6 +10546,8 @@ const MODEL_RATE_KEY="owlbot_model_rate_v1";
 const MODEL_RATE={schema:1,starts:[],lastByClass:{},blockedUntil:0,consecutive429:0,
   totalDeferred:0,lastClass:"",lastStart:0};
 let MODEL_RATE_LOCK=Promise.resolve();
+let MODEL_USER_BURST=null;
+function beginUserModelBurst(){return MODEL_USER_BURST={remaining:4,expires:Date.now()+60000,lastStart:0};}
 const MODEL_RATE_RESERVATIONS=new WeakMap();
 async function reserveModelRateSlot(kind,signal){
   await acquireModelRateSlot(kind,signal);
@@ -10571,7 +10582,7 @@ function waitWithSignal(ms,signal){
     if(signal)signal.addEventListener("abort",aborted,{once:true});
   });
 }
-function modelRateDecision(requestClass){
+function modelRateDecision(requestClass,turnToken=null){
   const run=MODEL_RATE_LOCK.then(()=>{
     const t=Date.now(),kind=String(requestClass||"foreground");
     const localRoute=localModelProviderSelected();
@@ -10583,11 +10594,19 @@ function modelRateDecision(requestClass){
       // Serialized navigation previews need their own bounded budget. General
       // chat's two-per-ten-seconds throttle cannot supervise a moving gait.
       const recent=MODEL_RATE.navigationStarts.filter(x=>t-x<10000);
-      let wait=Math.max(0,MODEL_RATE.lastStart+750-t);
+      let wait=Math.max(0,(MODEL_RATE.lastNavigationStart||0)+750-t);
       if(recent.length>=6)wait=Math.max(wait,recent[0]+10000-t);
       if(MODEL_RATE.navigationStarts.length>=40)wait=Math.max(wait,MODEL_RATE.navigationStarts[0]+60000-t);
       if(wait>0){MODEL_RATE.totalDeferred++;modelRateSave();return {blocked:false,wait};}
-      MODEL_RATE.navigationStarts.push(t);MODEL_RATE.lastStart=t;MODEL_RATE.lastClass=kind;MODEL_RATE.lastByClass[kind]=t;modelRateSave();return {blocked:false,wait:0};
+      MODEL_RATE.navigationStarts.push(t);MODEL_RATE.lastNavigationStart=t;MODEL_RATE.lastClass=kind;MODEL_RATE.lastByClass[kind]=t;modelRateSave();return {blocked:false,wait:0};
+    }
+    const burst=turnToken===MODEL_USER_BURST&&kind==='user'&&MIND.activeUserTurn&&MODEL_USER_BURST?.remaining>0&&t<MODEL_USER_BURST.expires&&MODEL_RATE.starts.length<12?MODEL_USER_BURST:null;
+    if(burst){
+      let wait=Math.max(0,burst.lastStart+300-t);
+      if(wait>0)return {blocked:false,wait};
+      burst.remaining--;burst.lastStart=t;
+      MODEL_RATE.starts.push(t);MODEL_RATE.lastStart=t;MODEL_RATE.lastClass=kind;MODEL_RATE.lastByClass[kind]=t;
+      modelRateSave();return {blocked:false,wait:0};
     }
     const recent10=MODEL_RATE.starts.filter(x=>t-x<10*1000);
     const classGap=(localRoute?{user:750,foreground:750,vision:5000,autonomy:15000,
@@ -10609,9 +10628,9 @@ function modelRateDecision(requestClass){
   });
   MODEL_RATE_LOCK=run.then(()=>{},()=>{});return run;
 }
-async function acquireModelRateSlot(requestClass,signal){
+async function acquireModelRateSlot(requestClass,signal,turnToken=null){
   for(;;){
-    const decision=await modelRateDecision(requestClass);
+    const decision=await modelRateDecision(requestClass,turnToken);
     if(decision.blocked)throw modelRateError("model provider is cooling down after a rate limit",decision.wait);
     if(decision.wait<=0)return;
     if(!localModelProviderSelected()&&["user","foreground"].includes(String(requestClass))&&decision.wait>12000)
@@ -10652,7 +10671,7 @@ async function mindFetch(url,options={},timeoutMs=120000){
   const parent=options.signal;
   const requestClass=String(options.rateClass||"foreground");
   const fetchOptions=Object.assign({},options);delete fetchOptions.rateClass;
-  delete fetchOptions.rateReservation;
+  delete fetchOptions.rateReservation;delete fetchOptions.rateTurnToken;
   let timedOut=false;
   const relayAbort=()=>controller.abort();
   if(parent){
@@ -10661,7 +10680,7 @@ async function mindFetch(url,options={},timeoutMs=120000){
   }
   const timer=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
   try{
-    if(!consumeModelRateReservation(options.rateReservation,requestClass))await acquireModelRateSlot(requestClass,controller.signal);
+    if(!consumeModelRateReservation(options.rateReservation,requestClass))await acquireModelRateSlot(requestClass,controller.signal,options.rateTurnToken);
     let response;
     try{
       response=openAiSelected()
@@ -11923,6 +11942,11 @@ function reportDirectWalkingRecovery(status){
 }
 function handleDirectBodyIntent(text){
   const userText=String(text||"").trim();
+  if(typeof ownerMotionStopRequest==='function'&&ownerMotionStopRequest(userText)){
+    MIND.abort?.abort();acceptOwnerMotionRequest(userText);
+    if(typeof cancelDriveRobot==='function')cancelDriveRobot();
+    return true;
+  }
   if(typeof personalAgencyEnabled==='function'&&personalAgencyEnabled()){
     // Conversational requests go through Andrew's decision loop. Physical
     // Stop remains immediate and cancels both movement and late model actions.
@@ -12522,7 +12546,7 @@ async function describeFrameForBrain(base,visionModel,img,signal,reason="current
   if(!report){
     if(!visionModel)throw new Error("no cloud vision model is selected for fallback");
   const r=await mindFetch(base+"/chat/completions",{
-    method:"POST",headers:mindHeaders(),signal,rateClass:MIND.activeUserTurn?"user":"vision",
+    method:"POST",headers:mindHeaders(),signal,rateClass:MIND.activeUserTurn?"user":"vision",rateTurnToken:signal&&signal===MIND.abort?.signal?MODEL_USER_BURST:null,
     body:JSON.stringify({
       model:visionModel,reasoning_effort:"none",reasoning:{effort:"none"},
       temperature:.1,max_tokens:220,stream:false,
@@ -12777,7 +12801,7 @@ async function generateGoalPortfolioDirect(base,model,context,img,signal){
   const content=img?[{type:"text",text:context},{type:"image_url",image_url:{url:img}}]:context;
   const goalTool=TOOLS.find(x=>x.function.name==="propose_goal_candidates");
   const r=await mindFetch(base+"/chat/completions",{
-    method:"POST",headers:mindHeaders(),signal,rateClass:MIND.activeUserTurn?"user":"autonomy",
+    method:"POST",headers:mindHeaders(),signal,rateClass:MIND.activeUserTurn?"user":"autonomy",rateTurnToken:signal&&signal===MIND.abort?.signal?MODEL_USER_BURST:null,
     body:JSON.stringify({model,temperature:.55,max_tokens:2400,stream:false,think:false,
       reasoning_effort:"none",reasoning:{effort:"none"},
       tools:goalTool?[goalTool]:undefined,
@@ -12995,6 +13019,7 @@ async function mindTick(){
   MIND.abort = new AbortController();
   const turnSignal=MIND.abort.signal;
   MIND.activeUserTurn=Boolean(userTurn);
+  const userRateToken=userTurn?beginUserModelBurst():null;
   MIND.activeImprovementTurn=!userTurn&&typeof isSelfImprovementWork==='function'&&isSelfImprovementWork(autonomousEvent);
   if(userTurn&&typeof beginHumanDelivery==='function')beginHumanDelivery(userTurn);
   const t0 = now(),turnStartedAt=Date.now();
@@ -13109,7 +13134,7 @@ async function mindTick(){
       const modelStarted=Date.now();
       const r = await mindFetch(base+"/chat/completions", {
         method:"POST", headers:mindHeaders(),
-        rateClass:userTurn||ownerEventTurn||activeOwnerTask()?.requiresMotion?"user":"autonomy",
+        rateClass:userTurn||ownerEventTurn||activeOwnerTask()?.requiresMotion?"user":"autonomy",rateTurnToken:userRateToken,
         signal:MIND.abort.signal,
         body: JSON.stringify({ model, messages, _owlHistoryCount:priorHistory.length, tools:turnTools,
                                tool_choice:rewritingSpeech?{type:'function',function:{name:'reply_to_person'}}:mustChooseGoal
@@ -13366,7 +13391,7 @@ async function mindTick(){
             "Do not call tools or narrate hidden reasoning. If you already used speak, do not report that you spoke or repeat it; only add a genuinely new result. If a tool failed, explain that specific limitation."
           }]);
           const closing=await mindFetch(base+"/chat/completions",{
-            method:"POST",headers:mindHeaders(),signal:MIND.abort.signal,rateClass:"user",
+            method:"POST",headers:mindHeaders(),signal:MIND.abort.signal,rateClass:"user",rateTurnToken:userRateToken,
             body:JSON.stringify({model,messages:closingMessages,_owlHistoryCount:priorHistory.length,tool_choice:"none",
               temperature:.45,max_tokens:Math.max(1200,turnTokenBudget),stream:false,
               think:false,reasoning_effort:"none",reasoning:{effort:"none"}})
@@ -13484,7 +13509,7 @@ async function mindTick(){
     MIND.perceptionTurn=false;
     MIND.socialTurn=false;
     MIND.autonomyMotionCalls=0;
-    MIND.activeUserTurn=false;
+    MIND.activeUserTurn=false;MODEL_USER_BURST=null;
     MIND.activeImprovementTurn=false;
     // A human utterance that arrived during this turn is never dependent on a
     // second utterance or a polling race to wake the next turn.
@@ -13687,9 +13712,17 @@ function handleExactSpeechRequest(text){
 
 function queueUserMindTurn(text,options={}){
   if(APP.resting||APP.settings) return false;
+  // Capture the target before activity/music handlers can change ownership.
+  const idleMediaStop=typeof bareStopBelongsToMedia==='function'&&bareStopBelongsToMedia(text)
+    ? {story:typeof storyOwnsResources==='function'&&storyOwnsResources(),music:typeof musicOwnsResources==='function'&&musicOwnsResources()}:null;
   if(typeof acceptOwnerMotionRequest==='function')acceptOwnerMotionRequest(text);
   if(typeof rememberAcceptedUserSpeech==='function')rememberAcceptedUserSpeech(text);
   if(typeof markHumanActivity==='function')markHumanActivity(text);
+  if(idleMediaStop){
+    if(idleMediaStop.story)storyPause();
+    if(idleMediaStop.music)musicStopByUser();
+    return true;
+  }
   const socialPreference=typeof socialPreferenceFromSpeech==='function'?socialPreferenceFromSpeech(text):null;
   if(socialPreference!==null)setSocialInitiativeEnabled(socialPreference);
   if(handleAgentOnboarding(text))return true;
@@ -15083,6 +15116,7 @@ document.addEventListener("visibilitychange", ()=>{
 <script src="owner-motion-request.js"></script>
 <script src="exploration-momentum.js"></script>
 <script src="navigation-vision.js"></script>
+<script src="named-motion-lease.js"></script>
 <script src="named-walk.js"></script>
 <script src="drive-robot.js"></script>
 <script src="head-controller.js"></script>

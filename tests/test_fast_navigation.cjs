@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const root=require('node:path').join(__dirname,'../app/src/main/assets/')+require('node:path').sep;
 const nav=require(root+'navigation-vision.js'),api=require(root+'openai-provider.js');
 const source=fs.readFileSync(root+'named-walk.js','utf8');
-const box={};vm.createContext(box);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),box);
+const box={};box.startNamedMotionLease=()=>()=>{};vm.createContext(box);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),box);
 const decode=a=>nav.expand(JSON.stringify(a));
 assert.equal(box.parseCombinedWalkCourse(decode(['C',true,'R',false,'Nearby floor is open']),'door').steering,'right');
 for(const a of [['B',true,'R',false,'Bags occupy the floor'],['U',false,'C',false,'Floor is not visible'],['C',false,'C',false,'Floor is not visible'],['C',true,'U',false,'Route cannot be located'],['C',true,'C',true,'Destination is directly nearby']])assert.throws(()=>box.parseCombinedWalkCourse(decode(a),'door'));
@@ -27,13 +27,14 @@ async function testTurn(){
  const row={channel:4,enabled:true,calibrated:true,name:'turn',a_name:'Open',b_name:'Closed',a_us:1103,b_us:1524,center_us:1314};
  const turn={turn_protocol:2,partial_turn:true,run_id:17,running:false,completed_cycles:1,completed_steps:10,total_steps:10};
  const b={Date,Promise,setTimeout:f=>f(),APP:{settings:false},CHANNEL_SETUP:{generation:1,drafts:{}},bodyControllerReady:()=>true,ownerBodyMotionProblem:()=>stop?'Owner stopped':null,$:id=>({value:id==='#turnAPhysical'?'right':'4'}),channelCommand:async(name,args)=>{
-   if(name==='info'){reads++;return {named_turn:{...turn,run_id:errorMode==='wrong-run'&&starts?99:17},named_walk:{running:false},channel_state:{channels:[row],commanded:{4:errorMode==='not-closed'?1400:1524}}};}
+   if(name==='info'){reads++;return {named_turn:{...turn,run_id:['wrong-run','fault-wrong-run'].includes(errorMode)&&starts?99:17,...(errorMode.startsWith('fault')&&starts?{error:'turn_control_timed_out',holding_after_fault:errorMode!=='fault-unconfirmed'}:{})},named_walk:{running:false},channel_state:{channels:[row],commanded:{4:errorMode==='not-closed'?1400:1524}}};}
    if(name==='turn_run'){starts++;return {named_turn:{...turn,running:true,turn_fraction:args.fraction||1}};}
-   if(name==='turn_keepalive'){polls++;if(errorMode==='disconnect')throw Error('connection lost');if(errorMode==='owner-stop')stop=true;if(polls>=3)throw Error('no_matching_turn');return {named_turn:{...turn,running:true,completed_cycles:0}};}
+   if(name==='turn_keepalive'){polls++;if(errorMode.startsWith('fault'))throw Error('turn_control_timed_out');if(errorMode==='disconnect')throw Error('connection lost');if(errorMode==='owner-stop')stop=true;if(polls>=3)throw Error('no_matching_turn');return {named_turn:{...turn,running:true,completed_cycles:0}};}
    throw Error('Unexpected command '+name);
  }};
- vm.createContext(b);vm.runInContext(code.slice(0,code.indexOf('async function driveRobotAction(')),b);
+ b.startNamedMotionLease=()=>()=>{};vm.createContext(b);vm.runInContext(code.slice(0,code.indexOf('async function driveRobotAction(')),b);
  await b.runDriveTurn('right',{fraction:.08});assert.equal(starts,1);assert.equal(reads,2);assert.equal(polls,3);
+ for(const mode of ['fault','fault-unconfirmed','fault-wrong-run']){polls=reads=starts=0;stop=false;errorMode=mode;await assert.rejects(b.runDriveTurn('right',{fraction:.08}),e=>e.walkingConnection===(mode==='fault'));}
  for(const mode of ['wrong-run','not-closed','disconnect','owner-stop']){polls=reads=starts=0;stop=false;errorMode=mode;await assert.rejects(b.runDriveTurn('right',{fraction:.08}));assert.equal(starts,1,'never replay a failed turn');}
 }
 (async()=>{

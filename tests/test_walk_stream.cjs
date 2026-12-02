@@ -28,7 +28,7 @@ vm.createContext(box);vm.runInContext(source,box);
    if(name==='walk_keepalive')return {named_walk:{run_id:4,cycles:1,continuous:true,completed_cycles:++cycles,running:true,waiting_for_vision:false}};
    return {ok:true};
   }};
- vm.createContext(app);vm.runInContext(code,app);
+ app.startNamedMotionLease=()=>()=>{};vm.createContext(app);vm.runInContext(code,app);
  app.checkNamedWalkPath=async()=>({headGeneration:1,capturedAt:Date.now()});app.checkNamedWalkPathAligned=async()=>({headGeneration:1,capturedAt:Date.now()});
  await assert.rejects(app.runNamedForwardWalk({continuous:true,sessionGuard:()=>{if(cycles>=35)throw Error('course correction');}}),/course correction/);
  assert.equal(calls.filter(n=>n==='walk_run').length,1);assert.ok(calls.filter(n=>n==='walk_keepalive').length>=35);assert.ok(calls.includes('walk_halt'));

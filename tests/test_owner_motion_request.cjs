@@ -10,6 +10,8 @@ const box={Date:{now:()=>++tick},localStorage:{getItem:k=>storage.get(k),setItem
  channelCommand:async a=>calls.push(a),bodyControllerReady:()=>true,refreshMotionButton:()=>{},
  headNamedTarget:(subject)=>subject==='head'?{pan:0}:null};
 vm.createContext(box);vm.runInContext(code,box);
+for(const text of ['Stop now!','Andrew, stop moving now.','Don\u2019t move','Stay there','Hold still','Freeze!','Wait here, please','Stop turning right now'])assert.equal(box.ownerMotionDirective(text),'hold',text);
+for(const text of ['He said "stop now".','Say exactly: stop','Do not stop walking','Stop talking','Can you explain stop?'])assert.equal(box.ownerMotionDirective(text),null,text);
 for(const text of ['Keep your feet still for now and gently look left.','Please keep your body stationary.','Andrew, do not turn your body.','Just move your head.'])assert.equal(box.ownerMotionDirective(text),'hold',text);
 for(const text of ['Walk forward eight cycles','Turn left','Go explore','Continue exploring','Resume walking','Back up','Take a bow','Can you walk forward?','I want you to walk forward.'])assert.equal(box.ownerMotionDirective(text),'resume',text);
 for(const text of ['Look left','What is a computer mouse?','Why did you walk forward?','He said "walk forward".','Can you explain how to walk forward?','Do not approach the dog.','If I say walk forward, what happens?',"Don't walk into the wall.","Don't turn your body toward the dog."])assert.equal(box.ownerMotionDirective(text),null,text);
@@ -30,6 +32,18 @@ for(const text of ['Walk forward only after I tell you it is safe.', 'When I say
   assert.match(box.ownerMotionToolProblem('move',{}),/Not executed/);
 }
 box.acceptOwnerMotionRequest('Walk forward now');assert.equal(box.ownerMotionSnapshot().feetStill,false);assert.equal(box.ownerMotionToolProblem('move',{}),'');
+// A media-only Stop must not create a persistent body prohibition.
+box.WALK_STREAM.session.active=false;box.NW.running=false;
+for(const resource of ['musicOwnsResources','storyOwnsResources']){
+ box[resource]=()=>true;tick+=300;
+ box.acceptOwnerMotionRequest('Stop');assert.equal(box.ownerMotionSnapshot().feetStill,false);
+ box.acceptOwnerMotionRequest('Do not move');assert.equal(box.ownerMotionSnapshot().feetStill,true);
+ box.acceptOwnerMotionRequest('Walk forward now');assert.equal(box.ownerMotionSnapshot().feetStill,false);
+ box.WALK_STREAM.session.active=true;tick+=300;
+ box.acceptOwnerMotionRequest('Stop');assert.equal(box.ownerMotionSnapshot().feetStill,true,'body motion takes precedence over media');
+ box.WALK_STREAM.session.active=false;box.acceptOwnerMotionRequest('Resume walking');
+ box[resource]=()=>false;
+}
 // Exercise the production dispatch gate, not merely the parser.
 const start=html.indexOf('async function runTool(name, args, context={}){');
 const gate=html.slice(start,html.indexOf("  if(name==='list_stories')",start))+"return 'allowed';}";

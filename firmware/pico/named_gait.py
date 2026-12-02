@@ -205,6 +205,7 @@ class NamedGait:
         if self.index >= len(self.pending):
             if not self.continuous:
                 self.running = False
+                self.channels.hold("completed")
                 return
             # Reuse one cycle in bounded memory, without re-preparing or waiting
             # for a phone round trip at the cycle boundary.
@@ -267,8 +268,8 @@ class NamedGait:
         if not self.running or not self.continuous or run_id != self.run_id:
             raise ValueError('no_matching_continuous_walk')
         if time.ticks_diff(time.ticks_ms(), self.lease_at)>3000:
-            self.error='manual_control_timed_out'
-            self.cancel()
+            self.error='manual_control_timed_out' if self.bench else 'walking_supervisor_timed_out'
+            self.hold_fault(self.error)
             raise ValueError(self.error)
         self.lease_at=time.ticks_ms()
         return self.status()
@@ -315,6 +316,11 @@ class NamedGait:
         self._next()
         return self.status()
 
+    def hold_fault(self, reason):
+        self.error = reason
+        self.cancel(release=False)
+        self.channels.hold(reason)
+
     def cancel(self, release=True):
         self.running = False
         self.pending = []
@@ -323,8 +329,7 @@ class NamedGait:
         if release:
             self.channels.stop()
         else:
-            self.channels.active = None
-            self.channels.queue = []
+            self.channels.hold(self.channels.hold_reason or "halted")
 
     def step(self):
         if not self.running:
@@ -332,14 +337,15 @@ class NamedGait:
         now = time.ticks_ms()
         try:
             if self.continuous and time.ticks_diff(now,self.lease_at)>3000:
-                raise ValueError('manual_control_timed_out' if self.bench else 'walking_supervisor_timed_out')
+                self.hold_fault('manual_control_timed_out' if self.bench else 'walking_supervisor_timed_out')
+                return
             if self.waiting_for_vision:
                 if time.ticks_diff(now, self.vision_wait_started) > 45000:
-                    self.error = "vision_check_timed_out"
-                    self.cancel(release=False)
+                    self.hold_fault("vision_check_timed_out")
                 return
             if not self.continuous and time.ticks_diff(now, self.started) > 180000 * self.run_cycles:
-                raise ValueError("walk_timed_out")
+                self.hold_fault("walk_timed_out")
+                return
             if not self.channels.owning:
                 raise ValueError("walk_interrupted")
             if self.channels.active is not None or self.channels.queue:
@@ -363,6 +369,8 @@ class NamedGait:
         steps_per_cycle = max(1, len(steps)) if isinstance(steps, list) else 1
         completed_cycles = self.cycle_offset + min(cycles, max(0, self.index - getattr(self, "preparation_steps", 0)) // steps_per_cycle)
         return dict(available=bool(self.plan), error=self.error, running=self.running,
+                    holding_after_fault=bool(self.channels.owning and self.channels.hold_reason and self.channels.hold_reason not in ("halted", "completed")),
+                    hold_reason=self.channels.hold_reason,
                     inline_steering=1,steering_max_fraction=WalkingSteering.MAX_FRACTION,steering_fraction=self.steering.fraction if self.steering else 0,
                     steering_pattern=self.steering.pattern if self.steering else None,
                     startup_implementation='walk-down-engagement-v1',

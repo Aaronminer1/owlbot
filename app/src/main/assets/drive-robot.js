@@ -81,6 +81,9 @@ async function runDriveTurn(direction,options={}){
   const runId=ack.named_turn?.run_id;
   if(!runId)throw Error('Pico did not confirm a Turn cycle.');
   if(fraction!==1&&ack.named_turn.turn_fraction!==fraction){await channelCommand('turn_halt');throw Error('Pico did not confirm the small turn amount.');}
+  guard();
+  const stopLease=startNamedMotionLease('turn',runId,guard);
+  try{
   const deadline=Date.now()+110000;
   while(Date.now()<deadline){
     await new Promise(r=>setTimeout(r,62.5));guard();
@@ -88,11 +91,11 @@ async function runDriveTurn(direction,options={}){
     // round trip on every poll; read servo endpoints only at completion.
     let reply;
     try{reply=await channelCommand('turn_keepalive',{run_id:runId});}
-    catch(e){if(e.message!=='no_matching_turn')throw e;guard();reply=await channelCommand('info',{compact:true});}
+    catch(e){if(!/^(no_matching_turn|turn_control_timed_out)$/.test(e.message))throw e;guard();reply=await channelCommand('info',{compact:true});}
     guard();
     if(reply.named_turn?.running===false&&!reply.channel_state){reply=await channelCommand('info',{compact:true});guard();}
     const state=reply.named_turn;
-    if(!state||state.run_id!==runId||state.error)throw Error(state?.error||'Turn state changed');
+    if(!state||state.run_id!==runId||state.error)throw Object.assign(Error(state?.error||'Turn state changed'),{walkingConnection:state?.run_id===runId&&state.running===false&&state.holding_after_fault===true&&state.error==='turn_control_timed_out'});
     if(!state.running){
       if(state.completed_cycles!==1||state.completed_steps!==state.total_steps)throw Error('Turn cycle incomplete');
       if(reply.channel_state.commanded?.[String(c.channel)]!==target.pulse_us)throw Error('Turn did not return to Closed');
@@ -100,6 +103,7 @@ async function runDriveTurn(direction,options={}){
     }
   }
   throw Error('Turn servo timed out.');
+  }finally{stopLease();}
 }
 async function driveRobotAction(direction,options={}){
   if(!['forward','backward','left','right'].includes(direction))return;

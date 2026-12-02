@@ -223,6 +223,32 @@ class NamedWalkTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.gait.keepalive(run)
         self.assertEqual(len(self.board.writes),count)
 
+    def test_halt_and_completion_mark_named_hold_without_fault(self):
+        self.gait.save(self.plan);self.gait.start(bench=True);self.tick(10)
+        self.gait.cancel(release=False)
+        self.assertEqual(self.channels.hold_reason,'halted')
+        self.assertFalse(self.gait.status()['holding_after_fault'])
+        self.gait.start(bench=True);self.tick(3000)
+        self.assertFalse(self.gait.running)
+        self.assertEqual(self.channels.hold_reason,'completed')
+        self.assertFalse(self.gait.status()['holding_after_fault'])
+        self.channels.stop();self.assertIsNone(self.channels.hold_reason)
+
+    def test_lease_fault_holds_exact_outputs_then_explicit_stop_releases(self):
+        self.gait.save(self.plan);self.gait.start(bench=True,continuous=True)
+        self.tick(30)
+        before=dict(self.channels.current);writes=list(self.board.writes);releases=list(self.board.releases)
+        self.now+=3100;self.gait.step()
+        self.assertTrue(self.gait.status()['holding_after_fault'])
+        self.assertEqual(self.channels.current,before)
+        self.assertEqual(self.board.releases,releases)
+        self.tick(100)
+        self.assertEqual(self.board.writes,writes)
+        with self.assertRaises(ValueError):self.gait.keepalive(self.gait.run_id)
+        self.gait.cancel()
+        self.assertFalse(self.gait.status()['holding_after_fault'])
+        self.assertGreater(len(self.board.releases),len(releases))
+
     def test_paired_reverse_finishes_both_feet_before_slide(self):
         self.plan.update(paired_feet=True,speed_us_s=1000)
         self.gait.save(self.plan);self.gait.start(direction='backward',bench=True)

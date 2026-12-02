@@ -67,7 +67,7 @@ async function recallContextMemory(query='',offset=0){
     const archived=new Map();
     await Promise.all((words.length?words:[null]).map(word=>new Promise((resolve,reject)=>{
       const tx=db.transaction('turns','readonly'),store=tx.objectStore('turns');let count=0;
-      const req=word?store.index('terms').openCursor(IDBKeyRange.only(word)):store.index('time').openCursor(null,'prev');
+      const req=word?store.index('terms').openCursor(IDBKeyRange.only(word),'prev'):store.index('time').openCursor(null,'prev');
       req.onerror=()=>reject(req.error);
       req.onsuccess=()=>{const c=req.result;if(!c||count++>=400){resolve();return;}archived.set(c.value.id,c.value);c.continue();};
     })));
