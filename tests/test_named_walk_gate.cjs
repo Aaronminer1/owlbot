@@ -32,11 +32,11 @@ async function scenario({blocked=0,rest=false,settings=false,hot=false,fallen=fa
   const box={};box.startNamedMotionLease=()=>()=>{};vm.createContext(box);vm.runInContext(prefix,box);
   assert.equal(box.parseWalkClearance('{"path":"clear","floor_visible":true,"evidence":"Open floor immediately ahead"}').path,'clear');
   const clearancePrompt=box.namedWalkClearancePrompt('forward');
-  assert.match(clearancePrompt,/ONLY the next single short gait cycle/);
-  assert.match(clearancePrompt,/farther ahead is NOT by itself a blockage/);
-  assert.match(clearancePrompt,/Do not invent a distance in feet or body lengths from image size alone/);
-  assert.match(clearancePrompt,/Each fresh check authorizes only one bounded cycle/);
-  assert.match(clearancePrompt,/checks may happen while the preceding cycle is moving/);
+  assert.match(clearancePrompt,/NEAREST connected floor/);
+  assert.match(clearancePrompt,/32 mm of advance per walking cycle/);
+  assert.match(clearancePrompt,/not BLOCKED merely because it is ahead/);
+  assert.match(clearancePrompt,/actually occupies or is entering the next foot-placement patch/);
+  assert.match(clearancePrompt,/range echo alone never proves floor support/);
   for(const text of ['clear','{}','{"path":"clear","floor_visible":false,"evidence":"Cannot see the ground"}','{"path":"blocked","floor_visible":true,"evidence":"A box is in the path"}'])assert.throws(()=>box.parseWalkClearance(text));
   let s=await scenario();assert.equal(s.error,undefined);assert.equal(s.checks,2);assert.equal(s.calls.filter(([a])=>a==='walk_continue').length,1);
   s=await scenario({blocked:3});assert.equal(s.error,undefined,'a finished two-cycle walk must not request a third-cycle approval');assert.equal(s.checks,2);

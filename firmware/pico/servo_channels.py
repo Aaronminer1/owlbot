@@ -123,15 +123,26 @@ class ServoChannels:
 
     def stop(self):
         self.hold_reason = None
-        if hasattr(self, 'stop_stock'): self.stop_stock()
-        if hasattr(self, 'stop_head'): self.stop_head()
+        # A failing lane hook must not prevent release of independent channels.
+        failure = None
+        for name in ('stop_stock','stop_head'):
+            hook = getattr(self, name, None)
+            if hook:
+                try:
+                    hook()
+                except Exception as error:
+                    failure = error
         self.owning=False
         self.queue=[];self.active=None;self.last_tick=None
         self.current={}
         self.board.calibration_port=None
         self.board.releaseAll()
+        if failure is not None:
+            raise failure
 
-    def move(self, targets, calibration=False, speed=100, parallel=False, stock_walk=False, walk_support=False, synchronized=False, speed_limits=None):
+    def move(self, targets, calibration=False, speed=100, parallel=False, stock_walk=False, walk_support=False, synchronized=False, speed_limits=None, named_motion=False):
+        if type(named_motion) is not bool or (named_motion and (calibration or stock_walk)):
+            raise ValueError('invalid_named_motion_mode')
         if not isinstance(targets,list) or not 1<=len(targets)<=16:
             raise ValueError("one_to_sixteen_targets_required")
         if parallel and (calibration or len(targets)>2):
@@ -199,7 +210,7 @@ class ServoChannels:
         self.parallel=bool(parallel)
         head_ports=set(self.gaze.ports_dict().values())
         head_move=any(ch in head_ports or self.channels[ch].get('group')=='head' for ch,pulse in validated)
-        ceiling=150 if calibration or head_move else (2000 if stock_walk else 1600)
+        ceiling=150 if calibration or head_move else (3200 if named_motion else 2000 if stock_walk else 1600)
         self.calibration=bool(calibration);self.speed=max(20,min(ceiling,int(speed)))
         self.parallel_speeds=None
         if synchronized:
@@ -233,8 +244,8 @@ class ServoChannels:
                 rates=getattr(self,'parallel_speeds',None)
                 step=rates[ch]*min(elapsed,40)/1000 if rates is not None else max(1,self.speed*min(elapsed,40)/1000)
                 current=target if abs(delta)<=step else current+(step if delta>0 else -step)
-                self.current[ch]=current
                 self.board.servoWriteMicros(ch+1,int(current))
+                self.current[ch]=current
                 if current!=target:remaining.append((ch,target))
             self.queue=remaining
             self.active=remaining[0] if remaining else None
@@ -249,10 +260,10 @@ class ServoChannels:
         delta=target-current
         step=max(1,self.speed*min(elapsed,40)/1000)
         current=target if abs(delta)<=step else current+(step if delta>0 else -step)
-        self.current[ch]=current
         self.board.calibration_port=ch+1 if self.calibration else None
         try:self.board.servoWriteMicros(ch+1,int(current))
         finally:self.board.calibration_port=None
+        self.current[ch]=current
         if current==target:self.active=None
 
     def status(self):

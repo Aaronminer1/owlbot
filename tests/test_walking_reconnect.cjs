@@ -34,7 +34,7 @@ function fixture({offline=false,attempts=0,changed=false,blocked=false}={}){
  for(const cause of ['manual_control_timed_out','walking_supervisor_timed_out']){
   for(const held of [false,true]){
    let first=true;const b={channelCommand:async action=>{if(first){first=false;throw Error(cause);}return {named_walk:{run_id:7,running:false,error:cause,holding_after_fault:held}};}};
-   vm.createContext(b);vm.runInContext(named.slice(named.indexOf('async function pollNamedWalkingRun('),named.indexOf('function parseWalkClearance(')),b);
+   vm.createContext(b);vm.runInContext(named.slice(named.indexOf('function walkNavigationError('),named.indexOf('function parseWalkClearance(')),b);
    let fault;try{await b.pollNamedWalkingRun(7,true,()=>{});}catch(e){fault=e;}
    assert.equal(fault.walkingConnection,held);
    if(held){const resumed=fixture();resumed.start();await tick();resumed.fault(fault);await tick();await tick();assert.equal(resumed.counts().runs,2);assert.equal(resumed.counts().frames,2);resumed.finish();await tick();}

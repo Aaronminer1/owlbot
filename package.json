@@ -1,7 +1,7 @@
 {
   "name": "owlbot-source-checks",
   "private": true,
-  "version": "7.79.0",
+  "version": "7.90.0",
   "description": "Development-only canvas rendering tests; not shipped in the Android app",
   "scripts": {
     "test": "node scripts/validate-source.cjs && node scripts/test-source.cjs"

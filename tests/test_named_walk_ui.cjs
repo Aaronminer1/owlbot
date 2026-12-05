@@ -6,10 +6,11 @@ const box={};vm.createContext(box);vm.runInContext(source.slice(source.indexOf('
 const mapping={lf:1,rr:3,rf:5,lr:2,slide:6};
 const rows=Object.values(mapping).map(channel=>({channel,name:'Joint '+channel,enabled:true,calibrated:true,a_name:channel===6?'Back':'Up',b_name:channel===6?'Forward':'Down',a_us:channel===1?1700:1200,b_us:channel===1?1100:1800,center_us:1500}));
 const plan=box.buildNamedWalkPlan(rows,mapping);
+assert.equal(box.buildNamedWalkPlan(rows,mapping,3200).speed_us_s,3200);
 assert.equal(plan.speed_us_s,800);assert.equal(plan.cycles,3);
 assert.equal(box.buildNamedWalkPlan(rows,mapping,250,8).cycles,8);
 for(const cycles of [0,11,1.5,NaN])assert.throws(()=>box.buildNamedWalkPlan(rows,mapping,400,cycles),/cycles/);
-for(const speed of [0,1601,100.5,NaN])assert.throws(()=>box.buildNamedWalkPlan(rows,mapping,speed,3),/speed/);
+for(const speed of [0,3201,100.5,NaN])assert.throws(()=>box.buildNamedWalkPlan(rows,mapping,speed,3),/speed/);
 assert.equal(box.buildNamedWalkPlan(rows,mapping,1000,3,50,true,20).paired_feet,true);
 for(const settle of [-1,501,NaN])assert.throws(()=>box.buildNamedWalkPlan(rows,mapping,1000,3,50,true,settle),/Settling/);
 assert.deepEqual(JSON.parse(JSON.stringify(plan.steps.map(s=>[s.channel,s.position]))),[[1,'Up'],[3,'Up'],[6,'Back'],[1,'Down'],[3,'Down'],[5,'Up'],[2,'Up'],[6,'Forward'],[5,'Down'],[2,'Down']]);

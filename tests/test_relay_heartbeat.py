@@ -26,6 +26,9 @@ def simulate(mode='busy', duration=40000, wifi_drop=None, write_error=False,
         if pongs and pongs[0]<=clock[0]:
             pongs.pop(0);return 10,b''
         return 1,b'{}'
+    class Reader:
+        started=None
+        def read_ready(self,stream,poll):return frame(stream,None)
     def send_frame(s,op,p=b''):
         if write_error is True:raise OSError('test network write failure')
         frames.append((clock[0],op))
@@ -39,14 +42,14 @@ def simulate(mode='busy', duration=40000, wifi_drop=None, write_error=False,
     def handle(s,p):
         handled.append(clock[0]);clock[0]+=dispatch_ms
         return 'stock'
-    engine=SimpleNamespace(step=step,mode='idle')
+    engine=SimpleNamespace(step=step,mode='idle',supervise_range=lambda:None)
     head=head_factory(clock) if head_factory else SimpleNamespace(step=lambda:None,poll_delay_ms=lambda:20)
     env=dict(_wdt=object(),LINK_DIAG={'connections':0,'pings_sent':0,'heartbeats_sent':0},
         select=SimpleNamespace(poll=Poll,POLLIN=1),
         time=SimpleNamespace(ticks_ms=lambda:clock[0],ticks_diff=lambda a,b:a-b),
         send_text=send_text,send_frame=send_frame,json=json,DEVID='test',BOOT_MS=0,
         DEADMAN_MS=500,POLL_MS=20,PING_MS=10000,HEARTBEAT_MS=5000,LINK_DEAD_MS=25000,LINK_START_MS=10000,
-        feed=feed,_frame_after=frame,_handle=handle,
+        feed=feed,FrameReader=Reader,record_tick_gap=lambda *a:None,check_net_budget=lambda *a:None,_handle=handle,
         link_fault=faults.append,wlan=SimpleNamespace(isconnected=lambda:wifi_drop is None or clock[0]<wifi_drop),
         print=lambda *a:None,pico_head=head,sonar=SimpleNamespace(step=sensor_step),**{k:engine for k in ('dog','gaze','channels','named_walk',
             'stock_commands','named_turn','stock_fanout')})

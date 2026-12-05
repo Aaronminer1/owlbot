@@ -1,13 +1,14 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const root=require('node:path').join(__dirname,'../app/src/main/assets'),source=fs.readFileSync(path.join(root,'walk-stream.js'),'utf8');
 const tick=()=>new Promise(setImmediate),error=(kind,msg=kind)=>Object.assign(Error(msg),{navigationKind:kind});
-function fixture(mode){
+function fixture(mode,range=false){
  let runs=0,checks=0,turns=0,pauses=0,resolvePause,resolveView,resolveTurn,rejectWalk,ready=true;const seen=[],reports=[],commands=[];
  const b={Date,Promise,AbortController,Number,Set,Math,setTimeout,clearTimeout,APP:{resting:false,settings:false},S:{manualDisconnect:false},MIND:{on:false},NW:{running:false},HEAD:{generation:1},CHANNEL_SETUP:{generation:1},
-  bodyControllerReady:()=>ready,motorControlAvailable:()=>true,ensureMotorControlForAction:()=>({ok:true}),walkVisionClock:()=>1000,queueMicrotask,mindTick(){},
+  rangeWalkingSelected:()=>range,bodyControllerReady:()=>ready,motorControlAvailable:()=>true,ensureMotorControlForAction:()=>({ok:true}),walkVisionClock:()=>1000,queueMicrotask,mindTick(){},
   runNamedForwardWalk:async opts=>{runs++;seen.push(opts);opts.sessionGuard();
    if(mode==='uncertain'&&runs<=2)throw error('uncertain');
    if(mode==='format')throw error('vision_format');
+   if(mode==='sensor'&&runs===1)throw error('range_unavailable');
    if(mode==='unconfirmed')throw Object.assign(error('blocked'),{stopUnconfirmed:true});
    if(mode!=='uncertain'&&runs<=1)throw error('blocked');
    if(['stale','none','stop','disconnect','off','sleep'].includes(mode))throw error('blocked');
@@ -16,7 +17,7 @@ function fixture(mode){
    return new Promise((_,r)=>rejectWalk=r);
   },
   checkNamedWalkPath:async(d,guard,signal,opts)=>{checks++;guard();assert(opts.detour);assert.equal(opts.target,'doorway');if(mode==='late-view')await new Promise(r=>resolveView=r);return {direction:['detour','stale','late-view','late-turn'].includes(mode)?'left':'none',capturedAt:mode==='stale'?-3000:1000,headGeneration:1};},
-  runDriveTurn:async(d,opts)=>{opts.sessionGuard();opts.beforeStart();assert.equal(d,'left');assert.equal(opts.fraction,.08);turns++;if(mode==='late-turn')await new Promise(r=>resolveTurn=r);opts.sessionGuard();},
+  runDriveTurn:async(d,opts)=>{opts.sessionGuard();opts.beforeStart();assert.equal(d,'left');assert.equal(opts.fraction,range?1:.08);turns++;if(mode==='late-turn')await new Promise(r=>resolveTurn=r);opts.sessionGuard();},
   channelCommand:async name=>{commands.push(name);if(name==='walk_halt')rejectWalk?.(Error('stop'));return {};}
  };vm.createContext(b);vm.runInContext(source,b);
  b.walkRecoveryPause=async(ms,guard,signal)=>{pauses++;assert(ms>=1000&&ms<=15000);
@@ -48,12 +49,20 @@ function fixture(mode){
   const f=fixture(mode);f.start();await tick();assert.equal(f.b.walkingStreamStatus().active,false);assert.equal(f.counts().turns,0);assert(f.b.walkingStreamStatus().goalRetained);
   assert.equal(f.counts().runs,mode==='format'?4:1);
  }
- for(const mode of ['late-view','late-turn']){
-  const f=fixture(mode);f.start();await tick();assert.equal(f.counts().runs,1);
+ for(const range of [false,true])for(const mode of ['late-view','late-turn']){
+  const f=fixture(mode,range);f.start();await tick();assert.equal(f.counts().runs,1);
   const stopped=f.b.stopWalkingStream('The owner said Stop.');f.releaseView();f.releaseTurn();await stopped;await tick();
   assert.equal(f.counts().runs,1,'late callback cannot restart forward travel');assert.equal(f.counts().turns,mode==='late-view'?0:1);
   assert.equal(f.b.walkingStreamStatus().failureKind,null,'Stop is not mislabeled as a camera fault');
   if(mode==='late-turn')assert(f.commands.includes('turn_halt'));
+ }
+ for(const mode of ['detour','sensor']){
+  const f=fixture(mode,true);f.start();await tick();
+  assert.equal(f.counts().turns,mode==='detour'?1:0);
+  assert.equal(f.counts().checks,mode==='detour'?1:0);
+  assert.equal(f.seen.at(-1).continuous,true,'resume continuous walking after recovery');
+  if(mode==='sensor')assert.equal(f.counts().pauses,1,'sensor failure backs off instead of turning');
+  await f.b.stopWalkingStream('Owner Stop');
  }
  const b={};vm.createContext(b);const named=fs.readFileSync(path.join(root,'named-walk.js'),'utf8');vm.runInContext(named.slice(0,named.indexOf("$('#btnNamedWalkSave').onclick=")),b);
  for(const kind of ['blocked','uncertain'])assert.throws(()=>b.parseWalkClearance(JSON.stringify({path:kind,floor_visible:true,evidence:'The immediate corridor assessment'})),e=>e.navigationKind===kind);

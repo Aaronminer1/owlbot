@@ -68,7 +68,7 @@ board = PicoRobotics.KitronikPicoRobotics(profile="dog6")
 dog = DogEngine(board)
 gaze = GimbalEngine(board)  # loads limits only; sends no PWM at boot
 channels = ServoChannels(board, dog, gaze)
-named_walk = NamedGait(channels)
+named_walk = NamedGait(channels, range_sensor=sonar)
 named_turn = NamedTurn(channels)
 pico_head = PicoHead(channels, gaze.ports_dict)
 shared_body = SharedBody(channels, pico_head)
@@ -301,6 +301,68 @@ def send_frame(s, op, p=b""):
 def send_text(s, txt):
     send_frame(s, 1, txt.encode())
 
+class FrameReader:
+    """Read only available TLS bytes and yield to the actuator loop between slices."""
+    def __init__(self):
+        self.header = bytearray()
+        self.payload = bytearray()
+        self.header_size = 2
+        self.length = None
+        self.started = None
+        self.mask = b""
+
+    def read_ready(self, stream, poll):
+        # Poll the decrypted stream before every single-byte read. A blocking
+        # read requesting a whole payload can wait for a delayed TLS record.
+        LINK_DIAG["io"] = "frame_read"
+        for _ in range(128):
+            if not poll.poll(0):
+                break
+            data = stream.read(1)
+            if data is None:
+                break
+            if not data:
+                raise OSError("relay closed the stream")
+            if self.started is None:
+                self.started = time.ticks_ms()
+            value = data[0]
+            if self.length is None:
+                self.header.append(value)
+                if len(self.header) == 2:
+                    opcode = self.header[0] & 15
+                    if self.header[0] != 128 + opcode or opcode not in (1, 8, 9, 10):
+                        raise OSError("unsupported WebSocket frame")
+                    size = value & 127
+                    if opcode >= 8 and size > 125:
+                        raise OSError("invalid control frame length")
+                    self.header_size += (2 if size == 126 else 8 if size == 127 else 0)
+                    if value & 128:
+                        self.header_size += 4
+                if len(self.header) != self.header_size:
+                    continue
+                length = self.header[1] & 127
+                end = self.header_size
+                if self.header[1] & 128:
+                    end -= 4
+                    self.mask = self.header[end:]
+                if length >= 126:
+                    length = 0
+                    for byte in self.header[2:end]:
+                        length = (length << 8) | byte
+                if length > MAX_FRAME_BYTES:
+                    raise OSError("WebSocket frame too large")
+                self.length = length
+            else:
+                if self.mask:
+                    value ^= self.mask[len(self.payload) & 3]
+                self.payload.append(value)
+            if len(self.payload) == self.length:
+                frame = self.header[0] & 15, bytes(self.payload)
+                self.__init__()
+                return frame
+        return None
+
+
 def recvn(s, n, started=None):
     LINK_DIAG["io"] = "frame_read"
     if started is None: started = time.ticks_ms()
@@ -344,12 +406,33 @@ def _ack(s, message, ok=True, **extra):
     send_text(s, json.dumps(payload))
 
 
+BOOT_ID = binascii.hexlify(os.urandom(8)).decode()
+LOOP_TIMING = dict(last_gap_ms=None, max_gap_ms=0, max_at_ticks_ms=None,
+                   gaps_over_100_ms=0, last_late_ticks_ms=None)
+
+def record_tick_gap(now, previous):
+    if previous is not None:
+        gap = time.ticks_diff(now, previous)
+        LOOP_TIMING["last_gap_ms"] = gap
+        if gap > LOOP_TIMING["max_gap_ms"]:
+            LOOP_TIMING["max_gap_ms"] = gap
+            LOOP_TIMING["max_at_ticks_ms"] = now
+        if gap > 100:
+            LOOP_TIMING["gaps_over_100_ms"] += 1
+            LOOP_TIMING["last_late_ticks_ms"] = now
+
 def _controller_diagnostics():
     """Report only states the Pico can actually observe; never imply servo feedback."""
     result = {
         "host": "Pico 2 W",
         "board": "Waveshare Pico Servo Driver",
-        "firmware": "owlbot-pico-7.20-supervision-hold",
+        "boot_id": BOOT_ID,
+        "ticks_ms": time.ticks_ms(),
+        "actuator_loop": dict(LOOP_TIMING),
+        "output_mode": getattr(board,"mode",None),
+        "output_errors": getattr(board,"output_errors",None),
+        "last_output_error": getattr(board,"last_output_error",None),
+        "firmware": "owlbot-pico-7.23-moving-steering",
         "servo_channels": 16,
         "protocol": 2,
         "uptime_ms": time.ticks_diff(time.ticks_ms(), BOOT_MS),
@@ -507,14 +590,18 @@ def _handle(s, pl):
                     # records and a duplicate saved gait on every round trip.
                     state = channels.status()
                     state.pop('channels', None)
-                    _ack(s,m,True,channel_state=state,named_walk=named_walk.status(),
+                    _ack(s,m,True,ultrasonic=sonar.status(),channel_state=state,named_walk=named_walk.status(),
                          named_turn=named_turn.status())
                     return 'cal'
                 extra = {'body_contract': shared_body.capabilities()} if shared_request else {}
+                extra['ultrasonic'] = sonar.status()
                 extra['stock_pose'] = stock_fanout.status()
                 extra['pose_handoff'] = 'stock-pose-hold-v1'
                 if commands: extra['saved_body_command'] = commands.status()
                 _ack(s,m,True,channel_state=channels.status(),named_walk=named_walk.status(),walk_plan=named_walk.plan,named_turn=named_turn.status(),**extra)
+            elif action=='turn_speed':
+                if named_walk.running: raise ValueError('stop_walk_before_changing_turn_speed')
+                _ack(s,m,True,named_turn=named_turn.configure_speed(m.get('speed_us_s')),moved=False)
             elif action=='turn_run':
                 if named_walk.running: raise ValueError('stop_walk_before_turning')
                 state=named_turn.start_turn(named_walk.plan,m.get('turn_channel'),m.get('binding'),m.get('pattern','a'),m.get('fraction',1))
@@ -542,15 +629,18 @@ def _handle(s, pl):
                     if named_walk.running or named_turn.running:
                         raise ValueError('stop_named_motion_before_pose_handoff')
                     from body_handoff import transfer
-                    state=transfer(stock_fanout,channels,lambda: named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering')))
+                    state=transfer(stock_fanout,channels,lambda: named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering'),owner_controlled=m.get('owner_controlled',False),range_guard=m.get('range_guard')))
                 else:
-                    state=named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering'))
+                    state=named_walk.start(m.get("direction","forward"),m.get("path_clear",False),m.get("bench",False),m.get('continuous',False),m.get('pace'),m.get('cycles'),m.get('steering'),owner_controlled=m.get('owner_controlled',False),range_guard=m.get('range_guard'))
                 if head: head.support()
                 _ack(s,m,True,named_walk=state,physical_feedback=False)
             elif action=='walk_keepalive':
                 _ack(s,m,True,named_walk=named_walk.keepalive(m.get('run_id')),physical_feedback=False)
             elif action=="walk_continue":
                 state=named_walk.continue_after_vision(m.get("run_id"),m.get("completed_cycles"),m.get("path_clear"))
+                _ack(s,m,True,named_walk=state,physical_feedback=False)
+            elif action=='walk_steering':
+                state=named_walk.update_range_steering(m.get('run_id'),m.get('capture_offset_ms'),m.get('steering'))
                 _ack(s,m,True,named_walk=state,physical_feedback=False)
             elif action=="walk_preview":
                 state=named_walk.preview_next_cycle(m.get('run_id'),m.get('next_cycle'),m.get('path_clear'),m.get('capture_offset_ms'),m.get('steering'))
@@ -706,6 +796,12 @@ def _handle(s, pl):
         _ack(s, m, True, holding=False)
         return "stop"
     if t == "dog_info":
+        if m.get("diagnostics") == "walk":
+            _ack(s, m, True, controller=_controller_diagnostics(),
+                 named_walk=named_walk.status(), stock_walk=stock_fanout.status()["stock_walk"],
+                 stock_commanded_phases=getattr(stock_fanout,"phase_history",[]),
+                 outputs=board.output_snapshot() if hasattr(board,"output_snapshot") else None, physical_feedback=False)
+            return None
         _ack(s, m, True, profile="dog6", ports=_all_ports(), status=dog.status(), gaze=gaze.status(),
              ultrasonic=sonar.status(),
              named_walk=named_walk.status(),stock_pose=stock_fanout.status(),
@@ -775,6 +871,8 @@ def serve(s, raw):
     if _wdt is None:
         _wdt = machine.WDT(timeout=WDT_MS)              # last-resort self-heal: reboots a truly frozen
         print("hw watchdog armed (%dms)" % WDT_MS)      # chip; from here on every path must feed()
+    reader = FrameReader()
+    previous_tick = None
     drive_on = False
     now = time.ticks_ms()
     last_pose = now; last_rx = now; last_ping = now; last_heartbeat = now
@@ -790,23 +888,21 @@ def serve(s, raw):
         # Poll the TLS stream, not its underlying raw socket. TLS may already
         # have consumed an entire record containing several WebSocket frames;
         # raw readability then goes false although decrypted frames remain.
-        b0 = None
+        frame = None
         try:
             LINK_DIAG["io"] = "poll"
+            if reader.started is not None:
+                check_net_budget(reader.started)
             if poll.poll(poll_ms):
-                LINK_DIAG["io"] = "first_byte_read"
-                b0 = s.read(1)
-        except OSError as e:                            # a real socket/ssl error → drop & let main() re-dial
+                LINK_DIAG["io"] = "frame_read"
+                frame = reader.read_ready(s, poll)
+        except OSError as e:
             link_fault(e)
-            print("read err:", e); return
-        # Poll/read may consume the remaining head budget. Service it before
-        # parsing/dispatching a frame; the deadline prevents duplicate writes.
+            print("read err:", e)
+            return
         pico_head.step()
-        if b0 == b"":                                   # empty read = relay closed the socket
-            link_fault("relay closed the stream")
-            print("conn closed by relay"); return
-        if b0:
-            op, pl = _frame_after(s, b0)                # rest of the frame: blocking (s is always blocking now)
+        if frame is not None:
+            op, pl = frame
             if op is None or op == 0x8:
                 LINK_DIAG["close_code"] = ((pl[0] << 8) | pl[1]) if len(pl) >= 2 else None
                 link_fault("relay sent WebSocket close")
@@ -828,15 +924,19 @@ def serve(s, raw):
                 elif kind in ("routine", "stop", "stock"):
                     drive_on = False
         LINK_DIAG["io"] = "actuator_tick"
+        tick = time.ticks_ms()
+        record_tick_gap(tick, previous_tick)
+        previous_tick = tick
         dog.step()
         gaze.step()
+        sonar.step()
+        named_walk.supervise_range()
         channels.step()
         named_walk.step()
         stock_commands.step()
         named_turn.step()
         pico_head.step()
         stock_fanout.step()
-        sonar.step()  # edge capture is IRQ driven; no wait for an echo here
         if drive_on and time.ticks_diff(time.ticks_ms(), last_pose) > DEADMAN_MS:
             dog.stop(hold=True); drive_on = False
             print("dead-man: dog settled to stable rest (silence)")
@@ -897,23 +997,29 @@ def main():
                     x.close()
             except Exception:
                 pass
+        # Preserve outputs while canceling every motion lane independently;
+        # one failing hook must not prevent the other lanes from stopping.
+        named_hold = channels.owning and (named_walk.running or named_turn.running or channels.hold_reason)
+        cleanup_errors = []
+        for name, stop in (("stock_commands", lambda: stock_commands.cancel(release=not named_hold)),
+                           ("head", pico_head.stop), ("stock_pose", stock_fanout.stop),
+                           ("turn", lambda: named_turn.cancel(release=not named_hold)),
+                           ("walk", lambda: named_walk.cancel(release=not named_hold))):
+            try:
+                stop()
+            except Exception as error:
+                cleanup_errors.append((name, str(error)[:80]))
         try:
-            # Retain named-motion PWM through every reconnect attempt. An
-            # explicit stop/release still clears ownership and this hold.
-            named_hold = channels.owning and (named_walk.running or named_turn.running or channels.hold_reason)
-            stock_commands.cancel(release=not named_hold)
-            pico_head.stop()  # lost link freezes the head at its last output
-            stock_fanout.stop()
-            named_turn.cancel(release=not named_hold)
-            named_walk.cancel(release=not named_hold)
             if named_hold:
                 channels.hold(channels.hold_reason or 'link_lost')
             elif channels.owning:
                 channels.stop()
             if dog._enabled and not named_hold:
-                dog.stop(hold=True)                     # offline = stable stance, not a collapse
-        except Exception:
-            pass
+                dog.stop(hold=True)
+        except Exception as error:
+            cleanup_errors.append(("outputs",str(error)[:80]))
+        if cleanup_errors:
+            LINK_DIAG["last_cleanup_errors"] = cleanup_errors
         fails += 1
         LINK_DIAG["failures"] += 1
         LINK_DIAG["stage"] = "backoff"

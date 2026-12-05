@@ -55,6 +55,17 @@ function renderDriveRobot(){
   $('#btnDriveRight').textContent=mapped?'Turn right':'Turn B';
   $('#turnAPhysical').disabled=busy;
 }
+async function saveDriveTurnSpeed(){
+  if(DRIVE_ROBOT.busy||NW.running||CHANNEL_SETUP.live||CHANNEL_SETUP.busy)throw Error('Stop movement before changing turn speed.');
+  const speed=Number($('#driveTurnSpeed').value);
+  if(!Number.isInteger(speed)||speed<20||speed>3200)throw Error('Turn speed must be a whole number from 20 to 3200.');
+  const info=await channelCommand('info');
+  if(info.named_turn?.turn_speed_control!==1)throw Error('Update the Pico to save turn speed over Wi-Fi.');
+  const result=await channelCommand('turn_speed',{speed_us_s:speed});
+  if(result.moved!==false||result.named_turn?.turn_speed_limit_us_s!==speed)throw Error('Pico did not confirm the saved turn speed.');
+  $('#driveRobotStatus').textContent='Turn speed saved: '+speed+' µs/s. No movement commanded.';
+  prefsSave();return result;
+}
 async function runDriveTurn(direction,options={}){
   // fraction scales a taught turn; it is not a measured yaw angle. Small
   // corrections therefore require a new camera check before forward travel.
@@ -180,6 +191,7 @@ function bindDriveJoystick(){
 }
 for(const [id,direction]of [['btnDriveForward','forward'],['btnDriveBackward','backward'],['btnDriveLeft','left'],['btnDriveRight','right']])$('#'+id).onclick=()=>driveRobotAction(direction);
 $('#btnDriveStop').onclick=async()=>{await stopChannelAdjustment();$('#driveRobotStatus').textContent='Stop requested; check that motion has stopped.';renderDriveRobot();};
+$('#btnDriveTurnSpeed').onclick=()=>saveDriveTurnSpeed().catch(e=>{$('#driveRobotStatus').textContent=e.message;});
 $('#btnDriveConnect').onclick=()=>connect({manual:true});
 $('#btnDriveDisconnect').onclick=disconnectBody;
 $('#btnDriveTeach').onclick=()=>openSettingsCard('teach','Record a walking sequence');

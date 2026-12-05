@@ -12,8 +12,8 @@ android {
         // a GrowBot face is well past it.
         minSdk 26
         targetSdk 34
-        versionCode 232
-        versionName "7.79-community"
+        versionCode 243
+        versionName "7.90-community"
     }
 
     buildTypes {

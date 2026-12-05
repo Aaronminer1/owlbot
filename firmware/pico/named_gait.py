@@ -7,11 +7,16 @@ import json
 import os
 import time
 from walking_steering import WalkingSteering
+from range_walk import RangeWalkGuard
 
 
 class NamedGait:
-    def __init__(self, channels, filename="named_walk.json"):
+    def __init__(self, channels, filename="named_walk.json", range_sensor=None):
         self.channels = channels
+        self.range_sensor = range_sensor
+        self.range_guard = None
+        self.range_config = None
+        self.range_stop = None
         self.filename = filename
         self.plan = None
         self.error = None
@@ -26,6 +31,8 @@ class NamedGait:
         self.bench = False
         self.run_cycles = 1
         self.run_speed = None
+        self.owner_controlled = False
+        self.phase_history = []
         self.continuous = False
         self.cycle_offset = 0
         self.step_offset = 0
@@ -36,6 +43,10 @@ class NamedGait:
         self.steering = None
         self.steering_cycle = -1
         self.steering_preview = None
+        self.range_steering_pending = None
+        self.range_steering_baseline = None
+        self.range_steering_until = None
+        self.range_steering_capture = -1
         try:
             with open(filename) as f:
                 self.plan = json.load(f)
@@ -53,8 +64,8 @@ class NamedGait:
         if not isinstance(steps, list) or not 2 <= len(steps) <= 64:
             raise ValueError("walk_needs_2_to_64_steps")
         speed = plan.get("speed_us_s", 150)
-        if type(speed) is not int or not 20 <= speed <= 1600:
-            raise ValueError("walk_speed_must_be_20_to_1600")
+        if type(speed) is not int or not 20 <= speed <= 3200:
+            raise ValueError("walk_speed_must_be_20_to_3200")
         if type(plan.get('paired_feet', True)) is not bool:
             raise ValueError('paired_feet_must_be_boolean')
         settle=plan.get('settle_ms',20)
@@ -102,11 +113,19 @@ class NamedGait:
         self.error = None
         return clean
 
-    def start(self, direction="forward", path_clear=False, bench=False, continuous=False, pace=None, cycles=None, steering=None):
+    def start(self, direction="forward", path_clear=False, bench=False, continuous=False, pace=None, cycles=None, steering=None, owner_controlled=False, range_guard=None):
         speeds = {'creep':200, 'slow':600, 'fast':1000, 'run':1600}
         if pace is not None and (type(pace) is not str or pace not in speeds):
             raise ValueError('unknown_walk_pace')
+        if type(owner_controlled) is not bool:
+            raise ValueError('invalid_owner_controlled_mode')
+        if owner_controlled and (range_guard is not None or direction != 'forward' or bench is not False or (not continuous and cycles is None)):
+            raise ValueError('owner_walk_requires_bounded_forward_request')
         if self.running:
+            if owner_controlled != self.owner_controlled:
+                raise ValueError('stop_walk_before_changing_mode')
+            if range_guard != self.range_config:
+                raise ValueError('stop_walk_before_changing_supervision')
             if steering != getattr(self,'steering_config',None):
                 raise ValueError('stop_walk_before_changing_steering')
             return self.status()
@@ -120,11 +139,23 @@ class NamedGait:
             raise ValueError('invalid_walk_cycles')
         if bench is True and cycles not in (None, 1):
             raise ValueError('manual_test_requires_one_cycle')
-        if bench is not True and path_clear is not True:
+        if not owner_controlled and bench is not True and path_clear is not True:
             raise ValueError("fresh_directional_vision_required")
+        local_guard = None
+        if range_guard is not None:
+            if direction != 'forward' or bench:
+                raise ValueError('range_walk_requires_visual_forward_walk')
+            local_guard = RangeWalkGuard(self.range_sensor, range_guard)
+            reason = local_guard.check(starting=True)
+            if reason:
+                self.range_stop = local_guard.last
+                raise ValueError(reason)
         self.validate(self.plan)
         if self.channels.active is not None or self.channels.queue:
             raise ValueError("another_servo_move_is_active")
+        self.range_guard = local_guard
+        self.range_config = dict(range_guard) if range_guard is not None else None
+        self.range_stop = None
         self.run_speed = speeds[pace] if pace is not None else self.plan.get('speed_us_s',150)
         # Recognize only the taught diagonal walk, independently of whether
         # paired output is enabled. NamedTurn and arbitrary plans keep their
@@ -174,6 +205,8 @@ class NamedGait:
                 inverse.append(previous[s["channel"]])
                 previous[s["channel"]] = s
             sequence = list(reversed(inverse))
+        self.owner_controlled = owner_controlled
+        self.phase_history = []
         self.direction = direction
         self.continuous = continuous is True
         self.lease_at = time.ticks_ms()
@@ -191,6 +224,10 @@ class NamedGait:
         self.preview_deadline = 0
         self.steering_cycle = 0
         self.steering_preview = None
+        self.range_steering_pending = None
+        self.range_steering_baseline = self.steering.validate_update(steering) if self.steering else None
+        self.range_steering_until = None
+        self.range_steering_capture = -1
         self.waiting_for_vision = False
         self.index = 0
         self.wait_until = None
@@ -205,7 +242,8 @@ class NamedGait:
         if self.index >= len(self.pending):
             if not self.continuous:
                 self.running = False
-                self.channels.hold("completed")
+                if self.owner_controlled: self.channels.stop()
+                else: self.channels.hold("completed")
                 return
             # Reuse one cycle in bounded memory, without re-preparing or waiting
             # for a phone round trip at the cycle boundary.
@@ -215,7 +253,7 @@ class NamedGait:
             self.preparation_steps = 0
             self.index = 0
         completed = self.cycle_offset * len(self.sequence) + max(0, self.index - self.preparation_steps)
-        if not self.bench and completed and completed % len(self.plan["steps"]) == 0:
+        if not self.owner_controlled and not self.bench and self.range_guard is None and completed and completed % len(self.plan["steps"]) == 0:
             boundary = completed // len(self.plan["steps"])
             if self.preview_cycle == boundary:
                 if time.ticks_diff(time.ticks_ms(), self.preview_deadline) >= 0:
@@ -232,6 +270,26 @@ class NamedGait:
                 self.steering_cycle=boundary
                 self.sequence=self.steering.sequence()
                 self.pending[self.index:self.index+len(self.sequence)]=self.sequence
+        # Change steering only at the all-feet-down cycle boundary. Range
+        # supervision remains independent; this does not grant another cycle.
+        if self.range_guard is not None and self.steering and completed and completed % len(self.plan['steps']) == 0:
+            boundary = completed // len(self.plan['steps'])
+            if boundary != self.steering_cycle:
+                now = time.ticks_ms()
+                queued = self.range_steering_pending
+                update = None
+                if queued and time.ticks_diff(now, queued[1]) < 0:
+                    update = queued[0]
+                    self.range_steering_until = queued[2]
+                elif self.range_steering_until is not None and time.ticks_diff(now, self.range_steering_until) >= 0:
+                    update = self.range_steering_baseline
+                    self.range_steering_until = None
+                self.range_steering_pending = None
+                if update is not None:
+                    self.steering.apply(update)
+                    self.sequence = self.steering.sequence()
+                    self.pending[self.index:self.index+len(self.sequence)] = self.sequence
+                self.steering_cycle = boundary
         self.phase_size=1
         phase=[self.pending[self.index]]
         if self.paired and self.index >= self.preparation_steps:
@@ -251,7 +309,13 @@ class NamedGait:
                 # of snapping to its endpoint or adding a separate turn phase.
                 options.update(synchronized=True,speed_limits={self.steering.channel:self.steering.speed_limit})
         self.channels.move(targets, calibration=False,
-                           speed=self.run_speed, parallel=len(targets)==2, **options)
+                           speed=self.run_speed, parallel=len(targets)==2, named_motion=True, **options)
+
+        if len(self.phase_history) >= 12:
+            self.phase_history.pop(0)
+        self.phase_history.append(dict(ticks_ms=time.ticks_ms(), step=self.index,
+            preparation=self.index < self.preparation_steps,
+            commands=[(s["channel"], s["position"]) for s in phase]))
 
     def _target(self, s):
         target = dict(channel=s["channel"], position=s["position"])
@@ -265,7 +329,9 @@ class NamedGait:
         return target
 
     def keepalive(self, run_id):
-        if not self.running or not self.continuous or run_id != self.run_id:
+        if self.owner_controlled and run_id == self.run_id and not self.running:
+            return self.status()
+        if not self.running or not (self.continuous or self.owner_controlled) or run_id != self.run_id:
             raise ValueError('no_matching_continuous_walk')
         if time.ticks_diff(time.ticks_ms(), self.lease_at)>3000:
             self.error='manual_control_timed_out' if self.bench else 'walking_supervisor_timed_out'
@@ -274,9 +340,30 @@ class NamedGait:
         self.lease_at=time.ticks_ms()
         return self.status()
 
+    def update_range_steering(self, run_id, capture_offset_ms, steering):
+        """Queue fresh heading trim, without stopping or bypassing local range."""
+        if type(run_id) is not int or not self.running or run_id != self.run_id or self.range_guard is None or self.steering is None:
+            raise ValueError('no_matching_range_steering_walk')
+        if type(capture_offset_ms) is not int or not 0 <= capture_offset_ms <= 1800000:
+            raise ValueError('fresh_range_steering_required')
+        age = time.ticks_diff(time.ticks_ms(), self.started) - capture_offset_ms
+        if age < 0 or age >= 2500 or capture_offset_ms <= self.range_steering_capture:
+            raise ValueError('stale_range_steering')
+        update = self.steering.validate_update(steering)
+        if not self.supervise_range():
+            raise ValueError('range_steering_stopped')
+        now = time.ticks_ms()
+        # A plan has 2.5 s to reach a boundary; once applied it lasts only up to
+        # six seconds from capture. Missing refresh restores the run's trim.
+        self.range_steering_pending = (update, time.ticks_add(now, 2500-age), time.ticks_add(now, 6000-age))
+        self.range_steering_capture = capture_offset_ms
+        return self.status()
+
     def preview_next_cycle(self, run_id, next_cycle, path_clear, capture_offset_ms, steering=None):
         """Approve one imminent boundary from a fresh view captured while moving."""
-        if not self.running or self.bench or run_id != self.run_id:
+        if self.range_guard is not None:
+            raise ValueError('range_walk_does_not_accept_visual_grants')
+        if not self.running or self.owner_controlled or self.bench or run_id != self.run_id:
             raise ValueError('no_matching_visual_walk')
         count = self.cycle_offset + max(0, self.index - self.preparation_steps) // len(self.plan['steps'])
         expected = count if self.waiting_for_vision else count + 1
@@ -304,6 +391,8 @@ class NamedGait:
         return self.status()
 
     def continue_after_vision(self, run_id, completed_cycles, path_clear):
+        if self.range_guard is not None:
+            raise ValueError('range_walk_does_not_accept_visual_grants')
         if not self.running or not self.waiting_for_vision or run_id != self.run_id:
             raise ValueError("no_matching_walk_waiting_for_vision")
         count = self.cycle_offset + (self.index - self.preparation_steps) // len(self.plan["steps"])
@@ -322,6 +411,8 @@ class NamedGait:
         self.channels.hold(reason)
 
     def cancel(self, release=True):
+        self.range_steering_pending = None
+        self.range_steering_until = None
         self.running = False
         self.pending = []
         self.wait_until = None
@@ -331,12 +422,23 @@ class NamedGait:
         else:
             self.channels.hold(self.channels.hold_reason or "halted")
 
+    def supervise_range(self):
+        # Called before channels.step() in the hardware loop, so a new near or
+        # invalid echo clears queued pulses before another actuator update.
+        if self.running and self.range_guard is not None:
+            reason = self.range_guard.check()
+            if reason:
+                self.range_stop = dict(self.range_guard.last)
+                self.hold_fault(reason)
+        return self.running
+
     def step(self):
+        self.supervise_range()
         if not self.running:
             return
         now = time.ticks_ms()
         try:
-            if self.continuous and time.ticks_diff(now,self.lease_at)>3000:
+            if (self.continuous or self.owner_controlled) and time.ticks_diff(now,self.lease_at)>3000:
                 self.hold_fault('manual_control_timed_out' if self.bench else 'walking_supervisor_timed_out')
                 return
             if self.waiting_for_vision:
@@ -369,6 +471,14 @@ class NamedGait:
         steps_per_cycle = max(1, len(steps)) if isinstance(steps, list) else 1
         completed_cycles = self.cycle_offset + min(cycles, max(0, self.index - getattr(self, "preparation_steps", 0)) // steps_per_cycle)
         return dict(available=bool(self.plan), error=self.error, running=self.running,
+                    owner_mode_supported=True,owner_controlled=self.owner_controlled,commanded_phases=self.phase_history,
+                    range_guard_protocol=1 if self.range_sensor is not None else 0,
+                    range_steering_protocol=1,
+                    range_steering_pending=self.range_steering_pending is not None,
+                    range_steering_capture=self.range_steering_capture,
+                    range_steering_cycle=self.steering_cycle,
+                    supervision="ultrasonic" if self.range_guard is not None else "camera",
+                    range_stop=self.range_stop,range_config=self.range_config,
                     holding_after_fault=bool(self.channels.owning and self.channels.hold_reason and self.channels.hold_reason not in ("halted", "completed")),
                     hold_reason=self.channels.hold_reason,
                     inline_steering=1,steering_max_fraction=WalkingSteering.MAX_FRACTION,steering_fraction=self.steering.fraction if self.steering else 0,
@@ -382,7 +492,7 @@ class NamedGait:
                     direction=self.direction, bench=self.bench,
                     speed_us_s=self.run_speed if self.run_speed is not None else plan.get("speed_us_s",150),
                     pace_control=True, pace_speeds={'creep':200,'slow':600,'fast':1000,'run':1600},
-                    max_speed_us_s=1600, settle_ms=plan.get('settle_ms',20),
+                    max_speed_us_s=3200, settle_ms=plan.get('settle_ms',20),
                     smooth_walk=True, continuous=self.continuous,
                     paired_feet=getattr(self,'paired',False), manual_lease_ms=3000,
                     total_steps=None if self.continuous else len(self.pending), physical_feedback=False)

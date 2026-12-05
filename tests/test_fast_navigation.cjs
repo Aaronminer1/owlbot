@@ -16,11 +16,11 @@ for(const changed of [{path:'blocked'},{floor_visible:false},{target_near:true},
 assert.deepEqual(api.requestBody({model:'gpt-6.1-terra',messages:[],openai_reasoning_effort:'none'}).reasoning,{effort:'none'});
 assert.equal(api.requestBody({model:'gpt-6.2-sol',messages:[],reasoning_effort:'none'}).reasoning,undefined);
 assert.throws(()=>api.requestBody({model:'x',messages:[],openai_reasoning_effort:'invalid'}));
-let walkingModel='gpt-6.1-terra';
+let walkingModel='gpt-6.1-terra',mainVision='gpt-6.2-sol';
 let payload,report=JSON.stringify(['C',true,'R',false,'Open floor toward doorway']),provider='openai-chatgpt';
 const video={videoWidth:480,videoHeight:640,srcObject:{getVideoTracks:()=>[{getSettings:()=>({facingMode:'user'})}]},requestVideoFrameCallback:cb=>setImmediate(cb),cancelVideoFrameCallback(){}};
 Object.assign(box,{Date,Promise,setTimeout,clearTimeout,OwlNavigation:nav,HEAD:{generation:7},S:{cameraFacing:'front'},
- $:id=>id==='#vid'?video:{value:({'#walkForwardCamera':'front','#walkVisionRoute':'fast-openai','#mProvider':provider,'#mBase':'https://api.openai.com/v1','#mVisionModel':'gpt-6.2-sol','#walkVisionModel':walkingModel})[id],textContent:''},
+ $:id=>id==='#vid'?video:{value:({'#walkForwardCamera':'front','#walkVisionRoute':'fast-openai','#mProvider':provider,'#mBase':'https://api.openai.com/v1','#mVisionModel':mainVision,'#walkVisionModel':walkingModel})[id],textContent:''},
  localVisionRoute:()=> 'local',localVisionReady:()=>true,reserveModelRateSlot:async kind=>{assert.equal(kind,'navigation');return {};},grabFrameDataUrl:async()=> 'data:image/jpeg;base64,test',enableCamera:async()=>true,
  PROVIDERS:{},mindHeaders:()=>({}),mindFetch:async(url,opts)=>{payload=JSON.parse(opts.body);return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:report}}]})};}});
 async function testTurn(){
@@ -41,17 +41,19 @@ async function testTurn(){
 (async()=>{
  assert.equal(box.walkingVisionRoute(),'cloud');
  const r=await box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,target:'door',courseCorrection:true});
- assert.equal(r.steering,'right');assert.equal(payload.model,'gpt-6.1-terra');assert.equal(payload.openai_reasoning_effort,'none');assert.match(payload.messages[0].content[0].text,/JSON array/);assert.equal(payload.messages[0].content[1].image_url.detail,undefined);
+ assert.equal(r.steering,'right');assert.equal(payload.model,'gpt-6.1-terra');assert.equal(payload.openai_reasoning_effort,undefined);assert.match(payload.messages[0].content[0].text,/JSON array/);assert.equal(payload.messages[0].content[1].image_url.detail,'auto');
  for(const bad of ['["B",true,"R",false,"Bags occupy nearby floor"]','["C",true,"U",false,"Route is hidden"]','not JSON']){report=bad;await assert.rejects(box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,target:'door',courseCorrection:true}));}
- walkingModel='gpt-5.6-luna';report='C';
+ walkingModel='';report=JSON.stringify(['C',true,false,'Nearby floor is visibly open']);
  const clear=await box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,target:'door',courseCorrection:false});
- assert.equal(clear.path,'clear');assert.equal(payload.model,walkingModel);assert.equal(payload.messages[0].content[1].image_url.detail,'low');assert.match(payload.messages[0].content[0].text,/exactly one letter/);
- assert.equal(payload.openai_reasoning_effort,'none');assert.equal(box.walkingVisionRoute(),'cloud','installed local model must not become a fallback');
- for(const reply of ['B','U','T','CB','CLEAR','C because clear','c','', '["C",true,"U",false,"open floor"]']){
+ assert.equal(clear.path,'clear');assert.equal(payload.model,'gpt-6.2-sol');assert.equal(payload.messages[0].content[1].image_url.detail,'auto');assert.match(payload.messages[0].content[0].text,/specific visible words/);
+ assert.equal(payload.openai_reasoning_effort,undefined);assert.equal(box.walkingVisionRoute(),'cloud','installed local model must not become a fallback');
+ for(const reply of ['B','C','T','',JSON.stringify(['B',true,false,'Bag occupies the nearby floor']),JSON.stringify(['U',false,false,'The floor patch is hidden']),JSON.stringify(['C',false,false,'Floor is not visible']),JSON.stringify(['C',true,true,'Destination is directly nearby']),JSON.stringify(['C','true',false,'Nearby floor is open']),JSON.stringify(['C',true,false,'ok']),JSON.stringify(['C',true,false,'Nearby floor is open','extra'])]){
   report=reply;await assert.rejects(box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,target:'door',courseCorrection:false}));
  }
- assert.throws(()=>nav.expandClearance('T'),/without a requested target/);
- assert.equal(nav.expandClearance(' C '),'CLEAR');assert.equal(nav.expandClearance('B'),'BLOCKED');assert.equal(nav.expandClearance('U'),'UNKNOWN');assert.equal(nav.expandClearance('T','shelf'),'TARGET');
+ assert.throws(()=>nav.expandClearance(JSON.stringify(['C',true,true,'Destination directly nearby'])),/without a requested target/);
+ walkingModel='gpt-6.1-terra';report=JSON.stringify(['C',true,false,'Nearby floor is visibly open']);
+ await box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7,courseCorrection:false});assert.equal(payload.model,walkingModel,'explicit override is preserved');
+ walkingModel='';mainVision='';await assert.rejects(box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7}),/Choose a vision model/);
  await testTurn();
  console.log('PASS compact navigation clearance/heading/arrival rejection, freshness and camera invalidation, explicit reasoning, actual camera-path adapter, reduced turn round trips, owner Stop/disconnect/no-replay/closed-endpoint checks.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
