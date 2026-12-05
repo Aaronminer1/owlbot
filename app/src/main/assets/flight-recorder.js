@@ -3,9 +3,9 @@
 (function(root){
 'use strict';
 const KEY='owlbot_flight_recorder_v1',LIMIT=600,RETENTION=3*86400000;
-const enums={motion:['walk','turn'],phase:['starting','walking','correcting','waiting_for_connection','waiting_for_path','waiting_for_vision','looking_for_route','rechecking','stopped'],
+const enums={model:['gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra','gpt-6.1-sol','gpt-6-astra','gpt-6-sol','gpt-6-luna','gpt-5.6-sol','gpt-5.6-terra','gpt-5.6-luna'],motion:['walk','turn'],phase:['starting','walking','correcting','waiting_for_connection','waiting_for_camera','waiting_for_path','waiting_for_vision','looking_for_route','rechecking','stopped'],
  reason:['halted','completed','link_lost','manual_control_timed_out','walking_supervisor_timed_out','turn_control_timed_out','vision_check_timed_out','walk_timed_out','stale_cycle_preview','other'],
- route:['fast-openai-terra','phone-local','configured-provider'],origin:['owner','self','system'],status:['pending','inflight','handled','interrupted','cancelled','accepted','deferred','declined','progress','reported_complete','needs_review'],direction:['forward','backward','a','b','left','right']};
+ route:['openai-navigation','fast-openai-terra','phone-local','configured-provider'],origin:['owner','self','system'],status:['pending','inflight','handled','interrupted','cancelled','accepted','deferred','declined','progress','reported_complete','needs_review'],direction:['forward','backward','a','b','left','right']};
 const numbers=new Set(['run','cycle','step','latencyMs','ageMs','waitMs','remainingMs','refreshDelayMs','uptimeMs','recovery','fraction','count','durationMs','ackMs','resetCause','rssiDbm','freeMemoryBytes']);
 const bools=new Set(['running','waiting','holding','uptimeRegressed','ok','moving']);
 const kinds=new Set(['session','phase','vision','preview','controller','connection','stop','event','intention','command']);

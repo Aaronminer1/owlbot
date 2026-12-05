@@ -656,7 +656,7 @@
     <button id="spatialSave">Save sensor mounting for this controller</button>
     <p id="spatialSaveStatus" role="status">Confirm the finished bracket's direction before choosing a mounting.</p>
     <p id="spatialLive">Range: waiting</p>
-    <p class="note">GP28 trigger / GP21 echo on this robot. Range is measured from the sensor, not the feet. A head-down echo may be the floor. The short-lived local map records observed directions, not an entire room; moving or being carried invalidates old observations. No echo means unknown, not an empty path. This adds no automatic motion or new obstacle-stop threshold.</p>
+    <p class="note">GP28 trigger / GP21 echo on this robot. Range is measured from the sensor, not the feet. A head-down echo may be the floor. The short-lived local map records observed directions, not an entire room; moving or being carried invalidates old observations. No echo means unknown, not an empty path. The separate ultrasonic walking mode uses this confirmed body mounting and front offset for its local stop threshold.</p>
   </div>
   <div class="card" id="separateHeadCard">
     <h2>Head pan &amp; tilt</h2>
@@ -787,6 +787,7 @@
       </div>
       <p id="driveRobotStatus" role="status" aria-live="polite">Ready for a manual command once connected.</p>
       <div class="row"><button id="btnDriveConnect">Connect</button><button id="btnDriveDisconnect">Disconnect &amp; release</button></div>
+      <label>Turn speed limit (µs/s)<input id="driveTurnSpeed" type="number" min="20" max="3200" step="50" value="1600"></label><button id="btnDriveTurnSpeed">Save turn speed</button>
       <label>Turn servo channel<select id="driveTurnChannel"><option value="">Load channels from Pico</option></select></label>
       <label>After observing Turn A, which way did it turn?<select id="turnAPhysical"><option value="">Not checked — show Turn A / Turn B</option><option value="left">Turn A turns left</option><option value="right">Turn A turns right</option></select></label>
       <p class="note">Turn buttons move this servo to its saved Left/Right endpoint. They do not yet run a taught whole-body turning gait. Forward/backward use your named leg and slide sequence.</p>
@@ -878,17 +879,22 @@
       <label>Slide<select id="walk_slide"></select></label>
     </div>
     <ol id="namedWalkSteps"></ol>
-    <div class="row"><label>Walking speed (µs/s)<input id="walkSpeed" type="number" min="20" max="1600" step="50" value="1000"></label><label>Cycles per “walk forward”<input id="walkCycles" type="number" min="1" max="10" step="1" value="3"></label></div>
+    <div class="row"><label>Walking speed (µs/s)<input id="walkSpeed" type="number" min="20" max="3200" step="50" value="1000"></label><label>Cycles per “walk forward”<input id="walkCycles" type="number" min="1" max="10" step="1" value="3"></label></div>
     <label><input id="walkPaired" type="checkbox" checked> Move diagonal feet together</label>
     <label>Pause after each movement (ms)<input id="walkSettle" type="number" min="0" max="500" step="10" value="20"></label>
     <label>Leg lift (% of saved Down-to-Up travel)<input id="walkLift" type="number" min="10" max="100" step="5" value="50"></label>
     <label>Camera facing the robot’s forward direction<select id="walkForwardCamera"><option value="">Choose the mounted direction</option><option value="front">Screen / selfie camera</option><option value="back">Rear camera</option></select></label>
-    <label>Walking vision<select id="walkVisionRoute"><option value="follow">Use main vision setting</option><option value="fast-openai">Fast navigation · OpenAI Terra (uses selected OpenAI account)</option></select></label>
+    <label>Walking supervision<select id="walkMotionSupervisor"><option value="camera">Camera approval each cycle</option><option value="ultrasonic">Continuous walking with body ultrasonic stop</option></select></label>
+    <label>Ultrasonic stop distance ahead of body (cm)<input id="walkRangeStopCm" type="number" min="10" max="100" step="1" value="30"></label>
+    <p class="hint">Ultrasonic mode requires the updated Pico and a confirmed forward-facing body sensor. The Pico stops locally for nearby objects or missing readings. Periodic camera observations guide the route while walking; a stop triggers a fresh route decision.</p>
+    <label>Walking vision<select id="walkVisionRoute"><option value="follow">Use main vision setting</option><option value="fast-openai">OpenAI walking vision</option></select></label>
+    <label>Cloud walking model<input id="walkVisionModel" type="text" value="" placeholder="Use main vision model" spellcheck="false"></label>
+    <p class="hint">Leave blank to use the main vision model. An optional override uses the selected OpenAI account. Cloud navigation never falls back to the phone model.</p>
     <label>Forward walking correction<select id="walkSteeringMode"><option value="adaptive">Camera heading with drift trim</option><option value="fixed-right-24">Fixed 24% right correction</option><option value="fixed-right-28">Fixed 28% right correction</option><option value="fixed-right-30">Fixed 30% right correction</option><option value="fixed-right-32">Fixed 32% right correction</option></select></label>
     <label>Adaptive walking drift trim (+right, −left)<input id="walkSteeringTrim" type="number" min="-0.16" max="0.16" step="0.02" value="0"></label>
-    <p class="hint">Fixed correction keeps the same rightward stroke on every forward walking cycle. Camera clearance checks remain active; camera heading does not change this correction. Separate turn commands are unchanged.</p>
+    <p class="hint">The selected correction is the starting trim. During continuous ultrasonic walking, gyro feedback adjusts steering to hold heading between camera decisions. Camera clearance checks and separate turn commands remain active.</p>
     <p class="hint">Walking can use fast OpenAI navigation while conversation and detailed scene descriptions keep their own model. Freshness is checked before moving; a slow or missing camera is not an obstacle diagnosis.</p>
-    <p class="note">Walking paces: creep 200, slow 600, fast 1000, run 1600 µs/s. Ordinary travel uses the saved speed; settling and paired-foot timing use your saved settings. Actual speed depends on servo load and power. 50% lift raises each foot halfway. Head speed and calibration limits stay unchanged. Pico 6.89+ can check the next short cycle while walking and continue when a fresh clear view is ready; otherwise it pauses. A farther wall is a boundary to approach, not an automatic stop. Supervise: a camera is not a distance or cliff sensor.</p>
+    <p class="note">Walking paces: creep 200, slow 600, fast 1000, run 1600 µs/s. Ordinary travel uses the saved speed (up to 3200 µs/s with updated Pico firmware); settling and paired-foot timing use your saved settings. Actual speed depends on servo load and power. 50% lift raises each foot halfway. Head speed and calibration limits stay unchanged. Pico 6.89+ can check the next short cycle while walking and continue when a fresh clear view is ready; otherwise it pauses. A farther wall is a boundary to approach, not an automatic stop. Supervise: a camera is not a distance or cliff sensor.</p>
     <div class="row"><button class="primary" id="btnNamedWalkSave">Save walk settings to Pico</button><button id="btnNamedWalkTest">Bench: 1 forward cycle</button><button id="btnNamedWalkBackTest">Bench: 1 backward cycle</button><button class="danger" id="btnNamedWalkStop">Stop &amp; release</button></div>
     <p class="note">Bench buttons skip camera checks and run only one cycle. Support the body with feet clear of the floor. They work while Andrew sleeps in Settings; normal travel does not.</p>
     <label><input id="walkSupervised" type="checkbox"> Supervised hardware test — camera checks off for my direct walk commands</label>
@@ -4509,6 +4515,7 @@ async function loadControllerChannels(){
     if(generation!==CHANNEL_SETUP.generation)throw Error('Connection changed while loading. Load from Pico again.');
     if(!Array.isArray(rows)||rows.length!==16)throw Error('This Pico needs the 16-channel firmware update.');
     CHANNEL_SETUP.saved=rows;CHANNEL_SETUP.loaded=true;
+    if(Number.isInteger(ack.named_turn?.turn_speed_limit_us_s))$("#driveTurnSpeed").value=ack.named_turn.turn_speed_limit_us_s;
     if(typeof renderNamedWalk==='function'){renderNamedWalk();receiveNamedWalkPlan(ack.walk_plan);}
     localStorage.setItem('owlbot_channels_v1',JSON.stringify(rows));
     const select=$("#channelSelect"),previous=select.value;select.replaceChildren();
@@ -4985,7 +4992,7 @@ function refreshSelfUI(){
 }
 function selfDiagnostic(){
   const affect=currentAffectSnapshot();
-  return {version:"7.77-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
+  return {version:"7.90-community",socialInitiative:typeof socialInitiativeContext==='function'?socialInitiativeContext():null,selfImprovement:typeof selfImprovementEnabled==='function'?selfImprovementEnabled():false,walkingStream:typeof walkingStreamStatus==='function'?walkingStreamStatus():null,context:typeof CONTEXT_STATS!=='undefined'?CONTEXT_STATS:null,tuning:Object.assign({},SELF.tuning),
     recentIssues:SELF.issues.slice(-8),openIssues:SELF.issues.filter(x=>x.status!=="resolved").slice(-12),pending:SELF.pending,
     voice:{engine:VOICE.engine,name:VOICE.name,pitch:VOICE.pitch,rate:VOICE.rate,style:VOICE.style,
       identityLocked:true,failures:VOICE.edgeFails,busy:VOICE.busy,lastError:VOICE.lastError,
@@ -10605,7 +10612,7 @@ function modelRateDecision(requestClass,turnToken=null){
   const run=MODEL_RATE_LOCK.then(()=>{
     const t=Date.now(),kind=String(requestClass||"foreground");
     const localRoute=localModelProviderSelected();
-    const navigation=kind==='navigation'&&['openai-chatgpt','openai-api'].includes($('#mProvider').value);
+    const navigation=kind==='navigation'&&['openai-chatgpt','openai-api','ollama-cloud'].includes($('#mProvider').value);
     MODEL_RATE.starts=MODEL_RATE.starts.filter(x=>t-x<60*1000);
     MODEL_RATE.navigationStarts=(MODEL_RATE.navigationStarts||[]).filter(x=>t-x<60*1000);
     if(t<MODEL_RATE.blockedUntil)return {blocked:true,wait:MODEL_RATE.blockedUntil-t};
@@ -10983,7 +10990,7 @@ const TOOLS = [
   {type:'function',function:{name:'list_stories',description:'List available complete bedtime-story editions and content notes. This is a bounded library, not every classic.',parameters:{type:'object',properties:{}}}},
   {type:'function',function:{name:'read_story',description:'Read a complete child-to-child retelling aloud by default, with gentle character delivery. No long generated response needed. Ask list_stories for ids. Set historical true ONLY when original wording is requested. Resume preserves the exact saved edition; the place advances only after playback.',parameters:{type:'object',properties:{id:{type:'string'},resume:{type:'boolean'},historical:{type:'boolean',description:'Use the unchanged historical edition instead of the default child retelling.'}},required:['id']}}},
   {type:'function',function:{name:'pause_story',description:'Pause reading immediately and keep the current passage for a later requested resume.',parameters:{type:'object',properties:{}}}},
-  {type:'function',function:{name:'start_walking',description:'Begin sustained walking toward a goal at the saved pace (omit pace). This tool obtains fresh camera clearance before movement and checks during travel; a separate stationary camera scan is not required just to start. An authorized walking request does not need another permission question. Nearby people or furniture outside the actual travel corridor are not a reason to refuse. Accepted/active means the session is running, not completed travel; finish the conversational turn and let it continue. A controller dropout keeps the destination while reconnecting and resumes only after controller validation and a fresh camera check. Do not compete with that waiting session. Actual hazards, owner Stop or deadline halt. Verify arrival separately.',parameters:{type:'object',properties:{direction:{type:'string',enum:['forward','backward']},pace:{type:'string',enum:['creep','slow','fast','run']},target:{type:'string'},corridor:{type:'string',description:'Visible route boundaries, e.g. bins left, tape right; max 240 chars.'},max_seconds:{type:'number',minimum:10,maximum:600}},required:['direction']}}},
+  {type:'function',function:{name:'start_walking',description:'Begin sustained walking toward a goal at the saved pace (omit pace). This tool selects the route from a camera image. In ultrasonic mode the Pico monitors forward distance locally and stops for obstacles; occasional images guide the route without a pause each stride. In camera mode it checks each cycle; a separate stationary camera scan is not required just to start. An authorized walking request does not need another permission question. Nearby people or furniture outside the actual travel corridor are not a reason to refuse. Accepted/active means the session is running, not completed travel; finish the conversational turn and let it continue. A controller dropout or temporary camera shutdown keeps the destination while the session recovers automatically. Camera cooling waits reopen the camera and obtain fresh clearance without another model turn. Do not call use_camera, stop_walking, or mark the goal blocked merely because this session is waiting for its camera or connection; report progress and let it recover. Controller reconnection also validates configuration before resuming. Actual hazards, owner Stop or deadline halt. Verify arrival separately.',parameters:{type:'object',properties:{direction:{type:'string',enum:['forward','backward']},pace:{type:'string',enum:['creep','slow','fast','run']},target:{type:'string'},corridor:{type:'string',description:'Visible route boundaries, e.g. bins left, tape right; max 240 chars.'},max_seconds:{type:'number',minimum:10,maximum:600}},required:['direction']}}},
   {type:'function',function:{name:'stop_walking',description:'Stop the ongoing walking session before changing course, inspecting nearby arrival, or answering a Stop request. Keeps the current feet-down pose where possible; emergency Stop remains separate.',parameters:{type:'object',properties:{reason:{type:'string'}}}}},
   {type:'function',function:{name:'estimate_travel',description:'Silent internal cycle estimate using measured gait/pace/floor calibration. Supply distance_ft or use_visual_range:true for the fresh central camera/sonar target. target_fraction supports full, half or one-third approach; stop_short_ft preserves a chosen stand-off. Does not move. Missing calibration returns unknown; never invent it or announce routine planning.',parameters:{type:'object',properties:{distance_ft:{type:'number',minimum:0,maximum:1000},use_visual_range:{type:'boolean'},target:{type:'string'},target_fraction:{type:'number',minimum:0,maximum:1},stop_short_ft:{type:'number',minimum:0,maximum:1000},pace:{type:'string',enum:['saved','creep','slow','fast','run']},direction:{type:'string',enum:['forward','backward']},surface:{type:'string'}}}}},
   {type:"function",function:{name:"list_servo_channels",description:"Read all 16 owner-configured Waveshare channels, their custom names/groups and named positions. Read this before using servo names; physical assignments are configurable, never infer a socket from a name.",parameters:{type:"object",properties:{}}}},
@@ -11405,7 +11412,7 @@ async function runTool(name, args, context={}){
     }catch(e){return JSON.stringify({ok:false,error:e.message});}
   }
   if(name==='estimate_travel'){try{return JSON.stringify(estimateTravel(args));}catch(e){return JSON.stringify({calibrated:false,error:e.message,motionSent:false});}}
-  if(name==='start_walking'){try{const result=startWalkingStream(args);if(context.signal&&WALK_STREAM.session)WALK_STREAM.session.mindOwned=true;return JSON.stringify(result);}catch(e){return JSON.stringify({accepted:false,error:e.message});}}
+  if(name==='start_walking'){try{const result=startWalkingStream({...args,onRecovery:reportDirectWalkingRecovery});if(context.signal&&WALK_STREAM.session)WALK_STREAM.session.mindOwned=true;return JSON.stringify(result);}catch(e){return JSON.stringify({accepted:false,error:e.message});}}
   if(name==='stop_walking')return JSON.stringify(await stopWalkingStream(args.reason));
   MIND.calls++;
   $("#sCalls").textContent = MIND.calls;
@@ -11967,6 +11974,7 @@ function reportDirectWalkingOutcome(status,userText){
 }
 function reportDirectWalkingRecovery(status){
   if(APP.resting||APP.settings)return;
+  if(status.phase==='waiting_for_camera'){say(walkingStreamSpeech(status));return;}
   const message=status.failureKind==='blocked'?'Checking whether that obstacle moved, or another path is clear.':
     status.failureKind==='uncertain'||status.failureKind==='heading_uncertain'?'That view is unclear. I am checking again.':
     'The camera answer was late or unusable. I am retrying.';
@@ -12700,6 +12708,9 @@ function refreshPerceptionUI(detail=""){
 }
 
 async function perceptionTick(){
+  // Navigation owns the camera throughout recovery and steering, not only
+  // while a gait is running. Ambient observation must not reopen or heat it.
+  if(typeof walkingStreamStatus==='function'&&walkingStreamStatus().active)return;
   if(identityEnrollmentActive())return;
   if(typeof humanConversationOwnsResources==='function'&&humanConversationOwnsResources())return;
   if(typeof NW!=='undefined'&&NW.running)return;

@@ -23,7 +23,7 @@ const options={keepAligned:true,headGeneration:7,target:'doorway mat',corridor:'
  b.mindFetch=async(url,opts)=>{calls.push({image:'cloud',prompt:JSON.parse(opts.body).messages[0].content[0].text});return {ok:true,json:async()=>({choices:[{message:{content:replies.shift()},finish_reason:'stop'}]})};};
  b.localVisionInfer=()=>assert.fail('Cloud-selected navigation must not silently use local inference');
  result=await b.checkNamedWalkPathAligned('forward',()=>{},null,options);assert.equal(result.path,'clear');assert.equal(calls.length,1,'Provider course and clearance use one shared fresh frame');
- assert.match(calls[0].prompt,/route_location/);assert.match(calls[0].prompt,/immediate travel corridor/);
+ assert.match(calls[0].prompt,/route_location/);assert.match(calls[0].prompt,/next foot-placement patch/);
  const combined={path:'clear',floor_visible:true,evidence:'Nearby floor is visibly clear',route_location:'right',target_near:false};
  calls=[];replies=[JSON.stringify(combined)];result=await b.checkNamedWalkPathAligned('forward',()=>{},null,options);assert.equal(result.steering,'right');assert.equal(calls.length,1);
  for(const patch of [{path:'blocked'},{path:'uncertain'},{floor_visible:false},{route_location:'unknown'},{route_location:null},{target_near:true},{target_near:'false'}]){

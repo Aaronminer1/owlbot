@@ -2,6 +2,7 @@
 from named_gait import NamedGait
 import time
 import json
+import os
 
 class NamedTurn(NamedGait):
     def __init__(self, channels):
@@ -13,13 +14,25 @@ class NamedTurn(NamedGait):
         try:
             with open('turn_settings.json') as f:settings=json.load(f)
             speed=settings['speed_limit_us_s']
-            if type(speed) is not int or not 20<=speed<=1600:
+            if type(speed) is not int or not 20<=speed<=3200:
                 raise ValueError('invalid_turn_speed_limit')
             self.speed_limit=speed
         except OSError as error:
             if not error.args or error.args[0]!=2:self.settings_error='turn_settings_unreadable'
         except (ValueError,KeyError,TypeError):
             self.settings_error='turn_settings_invalid'
+
+    def configure_speed(self, speed):
+        if type(speed) is not int or not 20 <= speed <= 3200:
+            raise ValueError('turn_speed_must_be_20_to_3200')
+        if self.running or self.channels.active is not None or self.channels.queue:
+            raise ValueError('stop_movement_before_changing_turn_speed')
+        with open('turn_settings.json.tmp','w') as f:
+            json.dump(dict(speed_limit_us_s=speed),f)
+        getattr(os,'replace',os.rename)('turn_settings.json.tmp','turn_settings.json')
+        self.speed_limit=speed
+        self.settings_error=None
+        return self.status()
 
     def start_turn(self, walk, turn_channel, binding, pattern='a', fraction=1):
         if self.settings_error:raise ValueError(self.settings_error)
@@ -88,7 +101,7 @@ class NamedTurn(NamedGait):
     def status(self):
         result=super().status()
         result.update(available=True,kind='taught_turn',direction='unverified',return_endpoint='closed',
-                      turn_speed_limit_us_s=self.speed_limit,turn_settings_error=self.settings_error,
+                      turn_speed_control=1,turn_max_speed_us_s=3200,turn_speed_limit_us_s=self.speed_limit,turn_settings_error=self.settings_error,
                       turn_protocol=2,pattern=getattr(self,'pattern',None),
                       partial_turn=True,turn_fraction=getattr(self,'fraction',1))
         return result

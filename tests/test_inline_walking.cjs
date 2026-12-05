@@ -33,11 +33,11 @@ async function scenario(inline,stop=false,cap=.16,fixed=false,fixedFraction=.32)
    throw Error('Unexpected command '+name);
  }};
  vm.createContext(b);vm.runInContext(source.slice(0,source.indexOf("$('#btnNamedWalkSave').onclick=")),b);
- b.checkNamedWalkPath=async()=>({path:'clear',floor_visible:true,capturedAt:Date.now(),steering:'right'});
- b.checkNamedWalkPathAligned=async()=>{checks++;return {path:'clear',floor_visible:true,capturedAt:Date.now(),steering:'left'};};
+ b.checkNamedWalkPath=async(d,g,signal,opts)=>{assert.equal(opts.courseCorrection,!fixed);return {path:'clear',floor_visible:true,capturedAt:Date.now(),steering:'right'};};
+ b.checkNamedWalkPathAligned=async(d,g,signal,opts)=>{assert.equal(opts.courseCorrection,!fixed);checks++;return {path:'clear',floor_visible:true,capturedAt:Date.now(),steering:'left'};};
  if(fixed&&(!inline||cap<fixedFraction)){await assert.rejects(b.runNamedForwardWalk({cycles:2}),/requires updated Pico steering firmware/);assert.equal(starts,0);}
  else if(!inline){await assert.rejects(b.runNamedForwardWalk({cycles:2,courseCorrection:true,target:'door'}),e=>e.courseCorrection==='right');assert.equal(starts,0);}
  else if(stop){await assert.rejects(b.runNamedForwardWalk({cycles:2,courseCorrection:true,target:'door'}),/interrupted/);assert.equal(starts,1);assert.equal(halts,0,'generation owner handles Stop; old run must not send commands into a replacement session');}
- else{await b.runNamedForwardWalk({cycles:2,courseCorrection:!fixed,target:'door'});assert.equal(starts,1);assert(preview);assert.equal(checks,1);assert(!commands.some(([name])=>name==='turn_run'));}
+ else{await b.runNamedForwardWalk({cycles:2,courseCorrection:true,target:'door'});assert.equal(starts,1);assert(preview);assert.equal(checks,1);assert(!commands.some(([name])=>name==='turn_run'));}
 }
 (async()=>{await scenario(true,false,.32,true,.30);await scenario(true,false,.16,true,.30);await scenario(true,false,.32,true,.28);await scenario(true,false,.16,true,.28);await scenario(true,false,.32,true,.24);await scenario(true,false,.16,true,.24);await scenario(true);await scenario(true,false,.32);await scenario(false);await scenario(true,true);await scenario(true,false,.32,true);await scenario(true,true,.32,true);await scenario(true,false,.16,true);await scenario(false,false,.32,true);console.log('PASS adaptive and saved fixed steering, initial/next-cycle owner mapping and calibration, old-controller refusal, one run without separate turn, Stop cancellation.');})().catch(e=>{console.error(e);process.exitCode=1;});

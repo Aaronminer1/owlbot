@@ -58,6 +58,21 @@ class WalkingSteeringTests(unittest.TestCase):
             self.assertEqual(saved,json.dumps(self.channels.channels))
             self.assertEqual(self.gait.status()['completed_cycles'],1)
 
+    def test_range_walk_keeps_fixed_trim_across_cycles(self):
+        class Sensor:
+            def status(self):
+                return dict(enabled=True,status='echo',distance_mm=1000,age_ms=0)
+        self.gait.range_sensor=Sensor()
+        self.gait.start(path_clear=True,cycles=3,steering=self.config('a',.30),
+                        range_guard=dict(version=1,mount='body_forward',stop_mm=300))
+        self.advance_until(lambda:not self.gait.running)
+        self.assertEqual(self.gait.status()['completed_cycles'],3)
+        self.assertEqual(self.gait.steering.fraction,.30)
+        strokes=[targets for targets,kw,pose in self.calls if len(targets)==2 and any(t['channel']==7 for t in targets)]
+        self.assertEqual(len(strokes),6)
+        self.assertEqual(strokes[0],strokes[2])
+        self.assertEqual(strokes[2],strokes[4])
+
     def test_new_direction_latches_at_next_approved_boundary(self):
         self.gait.start(path_clear=True,steering=self.config('a'))
         self.advance_until(lambda:self.gait.index>=self.gait.preparation_steps+7)

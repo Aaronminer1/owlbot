@@ -137,7 +137,7 @@ class NamedWalkTests(unittest.TestCase):
 
     def test_bad_cycle_or_speed_preserves_saved_plan(self):
         self.gait.save(self.plan);before=Path('named_walk.json').read_bytes()
-        for field,values in [('cycles',[0,11,True,1.5,'3']),('speed_us_s',[0,1601,True,150.5,'400']),('settle_ms',[-1,501,True]),('paired_feet',[1,'yes'])]:
+        for field,values in [('cycles',[0,11,True,1.5,'3']),('speed_us_s',[0,3201,True,150.5,'400']),('settle_ms',[-1,501,True]),('paired_feet',[1,'yes'])]:
             for value in values:
                 with self.assertRaises(ValueError):self.gait.save(dict(self.plan,**{field:value}))
                 self.assertEqual(Path('named_walk.json').read_bytes(),before)

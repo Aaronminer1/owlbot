@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),path=require('path');
+const s=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/named-walk.js'),'utf8'),b={SPATIAL:{cfg:{frontOffsetMm:60}},$:()=>({value:'30'})};vm.createContext(b);vm.runInContext(s.slice(0,s.indexOf("$('#btnNamedWalkSave').onclick=")),b);
+const reading={enabled:true,status:'echo',distance_mm:1220,age_ms:30};
+assert.equal(b.walkingArrivalProximity({ultrasonic:reading}).near,false,'the owner-confirmed four-foot stop is not arrival');
+assert.equal(b.walkingArrivalProximity({ultrasonic:{...reading,distance_mm:510}}).near,true);
+assert.equal(b.walkingArrivalProximity({ultrasonic:{...reading,distance_mm:511}}).near,false);
+for(const patch of [{age_ms:501},{status:'no_echo'},{distance_mm:null},{enabled:false},{distance_mm:NaN}])assert.equal(b.walkingArrivalProximity({ultrasonic:{...reading,...patch}}).near,false);
+assert.equal(b.walkingArrivalProximity({ultrasonic:{...reading,distance_mm:465}}).near,true,'a near shelf echo must not trigger detouring because of millimetre-scale range noise');
+assert.equal(b.walkingArrivalProximity({ultrasonic:reading}).targetDistanceVerified,false);
+console.log('PASS measured arrival corroboration, four-foot rejection, front offset, boundary, and missing/stale sensor refusal.');

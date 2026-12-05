@@ -27,3 +27,8 @@ Object.assign(box,{Date,Promise,setTimeout,clearTimeout,HEAD:{generation:7},S:{c
  await assert.rejects(box.checkNamedWalkPathAligned('forward',()=>{},null,{keepAligned:true,headGeneration:7}),/truncated/);
  console.log('PASS: consistent provider JSON in motion, local labels, target stop, malformed/ambiguous/truncated response rejection.');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+assert.throws(()=>box.parseWalkingVisionReport(JSON.stringify({...valid,path:'blocked',floor_visible:false,target_near:true}),{target:'bench beyond box'}),e=>e.navigationKind==='blocked');
+
+assert.equal(box.parseWalkingVisionReport(JSON.stringify({...valid,target_near:true}),{target:'far workbench',rangeSupervised:true}).path,'clear');
+assert.throws(()=>box.parseWalkingVisionReport(JSON.stringify({...valid,path:'blocked',floor_visible:false,target_near:true}),{target:'far workbench',rangeSupervised:true}),e=>e.navigationKind==='blocked');

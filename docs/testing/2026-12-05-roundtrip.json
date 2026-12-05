@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-05",
+  "phone_version": "7.90-nearest-floor",
+  "community_version": "7.90-community",
+  "version_code": 243,
+  "pico_version": "7.23-moving-steering",
+  "source": "Allowlisted metrics from the saved floor test; raw device data and images remain local.",
+  "outbound_door": {
+    "completed_cycles": 45,
+    "stop_source": "assistant camera review",
+    "automatic_arrival_verified": false,
+    "remaining_issue": "Doorway opening was confused with a dark opening beyond the intended threshold."
+  },
+  "return_car": {
+    "completed_cycles": 44,
+    "continuous_runs": 1,
+    "arrival_confirmed": true,
+    "manual_stop_sent": false,
+    "range_obstacle_fault": false,
+    "detours": 0,
+    "backsteps": 0,
+    "connection_recoveries": 0,
+    "fresh_stationary_camera": true,
+    "range_raw_mm": 501,
+    "front_clearance_mm": 441,
+    "arrival_limit_mm": 450,
+    "sonar_target_identity_verified": false,
+    "physical_arrival_verified_field": false,
+    "owner_observation": {
+      "arrival": "arrived and stopped",
+      "distance": "good distance",
+      "motion": "smooth"
+    }
+  },
+  "preserved_settings": {
+    "walk_speed_us_s": 3200,
+    "turn_speed_us_s": 1600,
+    "baseline_right_steering_fraction": 0.3,
+    "local_stop_clearance_mm": 300,
+    "front_sensor_offset_mm": 60,
+    "vision_route": "cloud"
+  },
+  "end_state": {
+    "resting": true,
+    "walking": false,
+    "mind_on": false,
+    "camera_on": false,
+    "body_link_suspended": true
+  },
+  "validation": {
+    "javascript_suites": 111,
+    "python_tests": 455,
+    "bridge_dry_run": "pass",
+    "community_android_build_unit_tests_lint": "pass",
+    "physical_limits": "One accepted automatic car-arrival trial, not general destination recognition validation."
+  }
+}
